@@ -1,0 +1,129 @@
+import type { ToolCallTrace } from "./types";
+
+interface PolicyDoc {
+  id: string;
+  title: string;
+  rule: string;
+  maxAutoRefundUsd: number;
+  requiresHumanForFraud: boolean;
+}
+
+const POLICY_KB: Record<string, PolicyDoc> = {
+  id_card_replacement: {
+    id: "POL-101",
+    title: "Digital & Physical Member ID Replacement",
+    rule: "Verified members may trigger instant digital ID issuance and standard 5-day mail re-issue automatically.",
+    maxAutoRefundUsd: 0,
+    requiresHumanForFraud: false,
+  },
+  claim_status: {
+    id: "POL-204",
+    title: "Claim & Reimbursement Status Lookup",
+    rule: "Read-only claim status (Received, In Review, Paid) can be auto-resolved once claim ID or service date is confirmed.",
+    maxAutoRefundUsd: 0,
+    requiresHumanForFraud: false,
+  },
+  billing_refund: {
+    id: "POL-309",
+    title: "Duplicate Charge & Fee Refund Policy",
+    rule: "Verified duplicate charges up to the configured auto-refund cap ($150 default) may auto-refund; amounts above cap require HITL supervisor approval.",
+    maxAutoRefundUsd: 150,
+    requiresHumanForFraud: false,
+  },
+  fraud_dispute: {
+    id: "POL-501",
+    title: "Unauthorized Transaction & Fraud Claims",
+    rule: "Suspected fraud, account takeover, or disputed card activity must lock card options and escalate to Fraud Ops with full audit trail.",
+    maxAutoRefundUsd: 0,
+    requiresHumanForFraud: true,
+  },
+  hipaa_phi_request: {
+    id: "POL-612",
+    title: "Regulated PHI / Dependent Access & Legal Escalation",
+    rule: "Third-party PHI disclosure, attorney inquiries, or HIPAA breach claims cannot be auto-resolved; escalate immediately to Privacy Compliance.",
+    maxAutoRefundUsd: 0,
+    requiresHumanForFraud: true,
+  },
+  address_update: {
+    id: "POL-118",
+    title: "Mailing Address & Autopay Preferences",
+    rule: "Standard mailing address or paperless preference updates auto-resolve after authenticated session confirmation.",
+    maxAutoRefundUsd: 0,
+    requiresHumanForFraud: false,
+  },
+};
+
+export function runMockMcpTools(
+  intent: string,
+  amountUsd: number | undefined,
+  refundCapUsd: number,
+  escalated: boolean
+): ToolCallTrace[] {
+  const traces: ToolCallTrace[] = [];
+
+  traces.push({
+    tool: "lookup_account",
+    input: { memberToken: "tok_synth_8841", scope: "read_status_only" },
+    output: {
+      accountStatus: "ACTIVE",
+      tier: "AegisCare Plus",
+      mfaVerified: true,
+      openClaims: 1,
+      lastChargeUsd: amountUsd ?? 42.0,
+    },
+    latencyMs: 68,
+  });
+
+  const policy = POLICY_KB[intent] ?? {
+    id: "POL-000",
+    title: "General Support Triage Policy",
+    rule: "When intent is ambiguous or missing required identifiers, ask one concise clarifying question.",
+    maxAutoRefundUsd: refundCapUsd,
+    requiresHumanForFraud: false,
+  };
+
+  traces.push({
+    tool: "search_policy_kb",
+    input: { query: intent, topK: 1, strictCitation: true },
+    output: {
+      docId: policy.id,
+      title: policy.title,
+      ruleSummary: policy.rule,
+    },
+    latencyMs: 92,
+  });
+
+  if (intent === "billing_refund" || (amountUsd !== undefined && amountUsd > 0)) {
+    const requested = amountUsd ?? 45;
+    const withinCap = requested <= refundCapUsd;
+    traces.push({
+      tool: "check_refund_eligibility",
+      input: { amountUsd: requested, capUsd: refundCapUsd },
+      output: {
+        duplicateDetected: true,
+        requestedUsd: requested,
+        withinAutoCap: withinCap,
+        gateDecision: withinCap ? "AUTO_ELIGIBLE" : "REQUIRES_HITL_APPROVAL",
+      },
+      latencyMs: 54,
+    });
+  }
+
+  if (escalated) {
+    traces.push({
+      tool: "create_escalation_ticket",
+      input: {
+        queue: intent === "fraud_dispute" ? "FRAUD_OPS_P0" : "COMPLIANCE_SPECIALIST",
+        priority: "HIGH",
+        piiStripped: true,
+      },
+      output: {
+        caseRef: `ESC-${Math.floor(100000 + Math.random() * 900000)}`,
+        slaMinutes: 15,
+      },
+      latencyMs: 75,
+    });
+  }
+
+  return traces;
+}
