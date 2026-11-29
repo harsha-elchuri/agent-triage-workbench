@@ -11,20 +11,24 @@ import type {
 // Free-Tier Spend & Abuse Guardrails (in-memory server counters)
 const DAILY_LIVE_LIMIT = 50;
 const PER_MINUTE_LIMIT = 5;
+const PER_IP_MINUTE_LIMIT = 3;
 const MAX_INPUT_CHARS = 1500;
 
 let currentDayKey = new Date().toISOString().slice(0, 10);
 let dailyLiveCalls = 0;
 let recentTimestamps: number[] = [];
+const ipTimestamps = new Map<string, number[]>();
 
-function checkAndConsumeQuota(): { allowed: boolean; reason?: string } {
+function checkAndConsumeQuota(clientIp: string): { allowed: boolean; reason?: string } {
   const now = Date.now();
   const today = new Date().toISOString().slice(0, 10);
   if (today !== currentDayKey) {
     currentDayKey = today;
     dailyLiveCalls = 0;
+    ipTimestamps.clear();
   }
   recentTimestamps = recentTimestamps.filter((ts) => now - ts < 60_000);
+  const ipList = (ipTimestamps.get(clientIp) || []).filter((ts) => now - ts < 60_000);
 
   if (dailyLiveCalls >= DAILY_LIVE_LIMIT) {
     return {
@@ -32,15 +36,23 @@ function checkAndConsumeQuota(): { allowed: boolean; reason?: string } {
       reason: `Free-tier daily guardrail reached (${DAILY_LIVE_LIMIT}/${DAILY_LIVE_LIMIT} live calls today) — fell back to $0 Demo Mode.`,
     };
   }
+  if (ipList.length >= PER_IP_MINUTE_LIMIT) {
+    return {
+      allowed: false,
+      reason: `Per-visitor rate limit reached (${PER_IP_MINUTE_LIMIT} live calls/min) — fell back to $0 Demo Mode.`,
+    };
+  }
   if (recentTimestamps.length >= PER_MINUTE_LIMIT) {
     return {
       allowed: false,
-      reason: `Rate-limit guardrail reached (${PER_MINUTE_LIMIT} live calls/min) — fell back to $0 Demo Mode.`,
+      reason: `Global rate-limit guardrail reached (${PER_MINUTE_LIMIT} live calls/min) — fell back to $0 Demo Mode.`,
     };
   }
 
   dailyLiveCalls += 1;
   recentTimestamps.push(now);
+  ipList.push(now);
+  ipTimestamps.set(clientIp, ipList);
   return { allowed: true };
 }
 
@@ -125,7 +137,9 @@ export async function POST(request: Request) {
       return NextResponse.json(baseResult);
     }
 
-    const quota = checkAndConsumeQuota();
+    const clientIp =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const quota = checkAndConsumeQuota(clientIp);
     if (!quota.allowed) {
       baseResult.policyFlags.push("FREE_TIER_GUARDRAIL_TRIGGERED");
       baseResult.rateLimitNote = quota.reason;
