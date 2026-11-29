@@ -4,40 +4,31 @@ import { BookOpen, Film, Layers, Wrench } from "lucide-react";
 
 const BUILD_SNAGS = [
   {
-    snag: "Next.js Critical Security Advisory (CVE-2025-66478)",
+    snag: "Live Escalation Model 503 UNAVAILABLE Spike",
     whatHappened:
-      "Initial scaffold pulled next@15.3.3, flagging a critical vulnerability that Vercel blocks at deploy time.",
+      "During live end-to-end verification, the primary Layer-2 Sonnet-class model (gemini-3.5-flash) returned HTTP 503 due to high demand.",
     workaround:
-      "Upgraded immediately to next@16.4.6 + react@19.3.0 (0 npm vulnerabilities) and verified a clean production build.",
+      "Added an automatic 3-tier failover chain (gemini-3.5-flash -> gemini-3.1-pro-preview -> gemini-3.5-flash-lite) that logs MODEL_FAILOVER directly in the trace so service never drops.",
     realWorldMatch:
-      "Mirrors running pre-launch security & compliance release gates directly with Risk/Security teams on regulated banking and healthcare deployments (FIS & Florida Blue).",
-  },
-  {
-    snag: "Model Deprecation on New API Keys (404 on gemini-2.5-flash-lite)",
-    whatHappened:
-      "Hardcoded model IDs returned HTTP 404 for newly provisioned Google AI Studio keys during live smoke testing.",
-    workaround:
-      "Queried the live /models endpoint, migrated to gemini-3.5-flash-lite and gemini-3.5-flash, and decoupled routing tiers from static model assumptions.",
-    realWorldMatch:
-      "Mirrors delaying a telecom launch by 2 weeks (Astound) to upgrade off a soon-to-be-deprecated model rather than risking a forced post-launch migration.",
+      "Mirrors adding cross-region failover and a secondary model-provider path to my enterprise deployment handbook after tracing recurring LLM outages to a single Azure region (Astound).",
   },
   {
     snag: "Thinking-Model Token Budget Truncation (maxOutputTokens: 120)",
     whatHappened:
-      "gemini-3.5-flash-lite consumed internal reasoning tokens before emitting JSON, truncating the contract and triggering silent fallback.",
+      "gemini-3.5-flash-lite consumed internal reasoning tokens before emitting JSON, truncating the routing contract and triggering silent fallback.",
     workaround:
       "Raised output headroom to 1,024 tokens and added resilient JSON block extraction so internal reasoning never breaks structured tool/routing schemas.",
     realWorldMatch:
       "Mirrors tracing silent production agent failures to underlying data/platform mechanics instead of guessing from top-level symptoms (Lumelight).",
   },
   {
-    snag: "Live Frontier Model 503 UNAVAILABLE Spike",
+    snag: "Model Deprecation on New API Keys (404 on gemini-2.5-flash-lite)",
     whatHappened:
-      "During live end-to-end verification, the primary Layer-2 Frontier model (gemini-3.5-flash) returned HTTP 503 due to high demand.",
+      "Hardcoded model IDs returned HTTP 404 for newly provisioned Google AI Studio keys during live smoke testing.",
     workaround:
-      "Added an automatic 3-tier failover chain (gemini-3.5-flash -> gemini-3.1-pro-preview -> gemini-3.5-flash-lite) that logs MODEL_FAILOVER directly in the trace so service never drops.",
+      "Queried the live /models endpoint, migrated to gemini-3.5-flash-lite (Haiku-class) and gemini-3.5-flash (Sonnet-class), and decoupled routing tiers from static model assumptions.",
     realWorldMatch:
-      "Mirrors adding cross-region failover and a secondary model-provider path to my enterprise deployment handbook after tracing recurring LLM outages to a single Azure region (Astound).",
+      "Mirrors delaying a telecom launch by 2 weeks (Astound) to upgrade off a soon-to-be-deprecated model rather than risking a forced post-launch migration.",
   },
   {
     snag: "Channel-Blind UX & Uncapped Public API Exposure",
@@ -69,11 +60,12 @@ export function ArchitectureCaseStudy() {
    │  • Masks SSN, Card, Email, Phone, Member ID pre-LLM
    │  • Blocks prompt injections (locks all tools) · Enforces 50/day & 5/min Free-Tier cap
    ▼
-[Layer 1 · Decision Model Router — Traffic Cop]  (gemini-3.5-flash-lite · ~700ms · JSON only)
+[Layer 1 · Decision Model Router — Traffic Cop]  (Haiku-class: gemini-3.5-flash-lite · $0 Free Tier)
    │  • Outputs: { intent, complexity, calibratedConfidence, routeTo } (NO reply drafting)
    │  ├── HUMAN_ESCALATE ──▶ Bypasses generation (0 gen tokens) -> Fraud/Compliance queue
-   │  ├── FAST_SOLVER ─────▶ Layer 2 Fast Path (gemini-3.5-flash-lite)
-   │  └── FRONTIER_LLM ────▶ Layer 2 Frontier + Auto-Failover (3.5-flash -> 3.1-pro -> 3.5-flash-lite)
+   │  ├── FAST_SOLVER ─────▶ Layer 2 Haiku-Class Fast Path (gemini-3.5-flash-lite)
+   │  └── SONNET_ESCALATE ─▶ Layer 2 Sonnet-Class + Auto-Failover (3.5-flash -> 3.1-pro -> 3.5-flash-lite)
+   │                         (In paid enterprise prod, swaps seamlessly to Gemini Pro / Claude Opus)
    ▼
 [Layer 2 · Least-Privilege MCP Tools + Post-LLM Policy Gate + Per-Channel Audit Log]
    └── AUTO_RESOLVE  |  CLARIFY  |  HITL_APPROVAL (Refund > $150)  |  ESCALATE`}

@@ -281,8 +281,10 @@ ${baseResult.redaction.sanitizedText}`;
     const merged: TriageResult = {
       ...baseResult,
       executionMode: routeTo === "FRONTIER_LLM" ? "live-dual-routed" : "live-gemini",
-      modelUsed: `Decision (${decisionModelId}) -> ${
-        routeTo === "FRONTIER_LLM" ? `Frontier (${usedSolverId})` : `Fast Solver (${usedSolverId})`
+      modelUsed: `Haiku-Class Router (${decisionModelId}) -> ${
+        routeTo === "FRONTIER_LLM"
+          ? `Sonnet-Class Escalation (${usedSolverId})`
+          : `Haiku-Class Fast Solver (${usedSolverId})`
       }`,
       intent: decisionTrace.intent,
       action: enforcedAction,
