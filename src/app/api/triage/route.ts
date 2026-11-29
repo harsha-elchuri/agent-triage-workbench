@@ -212,8 +212,13 @@ ${baseResult.redaction.sanitizedText}`;
       } satisfies TriageResult);
     }
 
-    const solverModelId =
+    const primarySolverId =
       routeTo === "FRONTIER_LLM" ? "gemini-3.5-flash" : "gemini-3.5-flash-lite";
+    const solverCandidates =
+      routeTo === "FRONTIER_LLM"
+        ? ["gemini-3.5-flash", "gemini-3.1-pro-preview", "gemini-3.5-flash-lite"]
+        : ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+
     const channelStyle =
       body.channel === "voice_transcript"
         ? "Keep draftReply concise (1-2 spoken sentences, suitable for voice TTS)."
@@ -237,12 +242,25 @@ Policy:
 Sanitized input:
 ${baseResult.redaction.sanitizedText}`;
 
-    const solveRes = await callGeminiJson<{
-      action: TriageAction;
-      confidence: number;
-      reasoning: string;
-      draftReply: string;
-    }>(solverModelId, solverPrompt, geminiKey, 1024);
+    let solveRes = null;
+    let usedSolverId = primarySolverId;
+    for (const candidateId of solverCandidates) {
+      solveRes = await callGeminiJson<{
+        action: TriageAction;
+        confidence: number;
+        reasoning: string;
+        draftReply: string;
+      }>(candidateId, solverPrompt, geminiKey, 1024);
+      if (solveRes) {
+        usedSolverId = candidateId;
+        if (candidateId !== primarySolverId) {
+          baseResult.policyFlags.push(
+            `MODEL_FAILOVER (${primarySolverId} unavailable -> ${candidateId})`
+          );
+        }
+        break;
+      }
+    }
 
     if (!solveRes) {
       return NextResponse.json(baseResult);
@@ -250,7 +268,7 @@ ${baseResult.redaction.sanitizedText}`;
 
     totalIn += solveRes.inputTokens;
     totalOut += solveRes.outputTokens;
-    totalCost += computeGeminiCost(solverModelId, solveRes.inputTokens, solveRes.outputTokens);
+    totalCost += computeGeminiCost(usedSolverId, solveRes.inputTokens, solveRes.outputTokens);
 
     const enforcedAction: TriageAction = baseResult.policyFlags.some((f) =>
       f.startsWith("REFUND_ABOVE_CAP")
@@ -264,7 +282,7 @@ ${baseResult.redaction.sanitizedText}`;
       ...baseResult,
       executionMode: routeTo === "FRONTIER_LLM" ? "live-dual-routed" : "live-gemini",
       modelUsed: `Decision (${decisionModelId}) -> ${
-        routeTo === "FRONTIER_LLM" ? `Frontier (${solverModelId})` : `Fast Solver (${solverModelId})`
+        routeTo === "FRONTIER_LLM" ? `Frontier (${usedSolverId})` : `Fast Solver (${usedSolverId})`
       }`,
       intent: decisionTrace.intent,
       action: enforcedAction,
