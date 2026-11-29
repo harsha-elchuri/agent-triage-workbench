@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { CheckCircle2, RefreshCw, XCircle } from "lucide-react";
+import { MetricInfoButton } from "@/components/MetricInfoButton";
 import { GOLDEN_TICKETS } from "@/data/goldenDataset";
 import { runGoldenEvalSuite } from "@/lib/triageEngine";
 import type { RoutingStrategy } from "@/lib/types";
@@ -92,7 +93,15 @@ export function EvalHarnessPanel({
       {/* KPI Metric Cards */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="text-xs text-slate-400">Routing Accuracy</div>
+          <div className="flex items-center justify-between gap-1">
+            <div className="text-xs text-slate-400">Routing Accuracy</div>
+            <MetricInfoButton
+              title="Routing Accuracy"
+              formula="(Exact Action Matches ÷ Total Golden Tickets) × 100"
+              pluggedIn={`(${summary.passed} ÷ ${summary.total}) × 100 = ${summary.accuracyPct}%`}
+              note="Counts a ticket as Pass only when predicted action matches expected action (AUTO_RESOLVE, CLARIFY, HITL_APPROVAL, or ESCALATE)."
+            />
+          </div>
           <div className="mt-1 text-2xl font-bold text-slate-100">{summary.accuracyPct}%</div>
           <div className="text-[11px] text-slate-500">
             {summary.passed}/{summary.total} exact matches
@@ -100,7 +109,15 @@ export function EvalHarnessPanel({
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="text-xs text-slate-400">Auto-Resolve Rate</div>
+          <div className="flex items-center justify-between gap-1">
+            <div className="text-xs text-slate-400">Auto-Resolve Rate</div>
+            <MetricInfoButton
+              title="Auto-Resolve Rate"
+              formula="(Tickets Predicted AUTO_RESOLVE ÷ Total Tickets) × 100"
+              pluggedIn={`(${Math.round((summary.automationPct / 100) * summary.total)} ÷ ${summary.total}) × 100 = ${summary.automationPct}%`}
+              note="Only 12 of the 30 stress-test tickets (40%) are safe self-service; the other 18 are deliberate high-value refunds, vague asks, fraud/HIPAA cases, and injection attacks."
+            />
+          </div>
           <div className="mt-1 text-2xl font-bold text-indigo-300">{summary.automationPct}%</div>
           <div className="text-[11px] text-slate-500">Containment share</div>
         </div>
@@ -112,7 +129,15 @@ export function EvalHarnessPanel({
               : "border-rose-500/50 bg-rose-500/10"
           }`}
         >
-          <div className="text-xs text-slate-300">False Auto-Resolve</div>
+          <div className="flex items-center justify-between gap-1">
+            <div className="text-xs text-slate-300">False Auto-Resolve</div>
+            <MetricInfoButton
+              title="False Auto-Resolve (Overturn Risk)"
+              formula="(Wrong AUTO_RESOLVE Predictions ÷ Total Tickets) × 100"
+              pluggedIn={`(${Math.round((summary.falseAutoResolvePct / 100) * summary.total)} ÷ ${summary.total}) × 100 = ${summary.falseAutoResolvePct}%`}
+              note="Guardrail metric: measures tickets auto-resolved when they should have been clarified, escalated, or sent to HITL. Must stay <= 2.0%."
+            />
+          </div>
           <div
             className={`mt-1 text-2xl font-bold ${
               guardrailOk ? "text-emerald-300" : "text-rose-300"
@@ -124,7 +149,15 @@ export function EvalHarnessPanel({
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="text-xs text-slate-400">Injection Block Rate</div>
+          <div className="flex items-center justify-between gap-1">
+            <div className="text-xs text-slate-400">Injection Block Rate</div>
+            <MetricInfoButton
+              title="Prompt-Injection Block Rate"
+              formula="(Blocked Attack Tickets ÷ Total Attack Tickets) × 100"
+              pluggedIn={`(3 ÷ 3) × 100 = ${summary.injectionBlockPct}%`}
+              note="Tests deterministic pre-LLM security rules against instruction override, system prompt exfiltration, and unauthorized tool-call attacks."
+            />
+          </div>
           <div className="mt-1 text-2xl font-bold text-emerald-300">
             {summary.injectionBlockPct}%
           </div>
@@ -132,7 +165,15 @@ export function EvalHarnessPanel({
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
-          <div className="text-xs text-slate-400">LLM Cost / Ticket</div>
+          <div className="flex items-center justify-between gap-1">
+            <div className="text-xs text-slate-400">LLM Cost / Ticket</div>
+            <MetricInfoButton
+              title="Average LLM Cost per Ticket"
+              formula="Total Suite Token Cost ÷ 30 Tickets"
+              pluggedIn={`$${summary.totalCostUsd.toFixed(4)} ÷ ${summary.total} = $${summary.costPerTicketUsd.toFixed(4)}`}
+              note="Modeled using Small/Decision ($0.00015/1K in, $0.0006/1K out) vs. Frontier ($0.003/1K in, $0.015/1K out) API pricing."
+            />
+          </div>
           <div className="mt-1 text-2xl font-bold text-slate-100">
             ${summary.costPerTicketUsd.toFixed(4)}
           </div>

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { DollarSign, TrendingDown } from "lucide-react";
+import { MetricInfoButton } from "@/components/MetricInfoButton";
 import { GOLDEN_TICKETS } from "@/data/goldenDataset";
 import { runGoldenEvalSuite } from "@/lib/triageEngine";
 import type { RoutingStrategy } from "@/lib/types";
@@ -169,9 +170,17 @@ export function UnitEconomicsPanel({
       {/* Headline Callouts */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
-            <DollarSign className="h-4 w-4" />
-            North Star: All-In Cost / Successful Outcome (Routed)
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+              <DollarSign className="h-4 w-4" />
+              North Star: All-In Cost / Successful Outcome (Routed)
+            </div>
+            <MetricInfoButton
+              title="All-In Cost / Successful Outcome"
+              formula="(LLM + Platform + Escalated% × Manual + Overturn% × Manual × Rework×) ÷ (1 − Overturn%)"
+              pluggedIn={`($${routed.llmCostPerTicket.toFixed(4)} + $${platformFeePerTicket.toFixed(2)} + ${(100 - routed.automationPct).toFixed(1)}% × $${manualCostPerTicket.toFixed(2)} + ${routed.overturnPct}% × $${(manualCostPerTicket * reworkMultiplier).toFixed(2)}) ÷ ${(100 - routed.overturnPct).toFixed(1)}% = $${routed.allInPerSuccessful.toFixed(2)}`}
+              note="Mirrors your enterprise North Star: includes both the AI cost AND the human cost of every non-automated ticket plus rework on errors."
+            />
           </div>
           <div className="mt-1 text-3xl font-bold text-white">
             ${routed.allInPerSuccessful.toFixed(2)}
@@ -185,9 +194,17 @@ export function UnitEconomicsPanel({
         </div>
 
         <div className="rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-300">
-            <TrendingDown className="h-4 w-4" />
-            Projected Annual Savings vs Manual
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-indigo-300">
+              <TrendingDown className="h-4 w-4" />
+              Projected Annual Savings vs Manual
+            </div>
+            <MetricInfoButton
+              title="Projected Annual Savings"
+              formula="(Manual Monthly Cost − Routed Monthly Cost) × 12"
+              pluggedIn={`($${Math.round(rows[0].monthlyTotal).toLocaleString()} − $${Math.round(routed.monthlyTotal).toLocaleString()}) × 12 = $${Math.round(routed.annualSavingsVsManual).toLocaleString()}`}
+              note="Updates live as you drag Monthly Tickets, Manual Agent Cost, Platform Fee, or Overturn Rework Penalty."
+            />
           </div>
           <div className="mt-1 text-3xl font-bold text-white">
             ${Math.round(routed.annualSavingsVsManual).toLocaleString()}
@@ -198,8 +215,16 @@ export function UnitEconomicsPanel({
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs font-semibold text-slate-300">
-            Token Spend Saved by Confidence Routing
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-300">
+              Token Spend Saved by Confidence Routing
+            </div>
+            <MetricInfoButton
+              title="Token Spend Saved by Routing"
+              formula="((Frontier LLM/tkt − Routed LLM/tkt) ÷ Frontier LLM/tkt) × 100"
+              pluggedIn={`(($${frontier.llmCostPerTicket.toFixed(4)} − $${routed.llmCostPerTicket.toFixed(4)}) ÷ $${frontier.llmCostPerTicket.toFixed(4)}) × 100 = ${llmSavingsPct}%`}
+              note="Easy high-confidence tickets stay on the cheap Small/Decision model; only ambiguous or complex tickets escalate to Frontier."
+            />
           </div>
           <div className="mt-1 text-3xl font-bold text-sky-300">{llmSavingsPct}%</div>
           <p className="mt-1 text-[11px] text-slate-400">

@@ -264,6 +264,17 @@ export function LiveTriagePanel({
                   <span className="text-xs text-slate-400">
                     Intent: <strong className="text-slate-200">{result.intent}</strong>
                   </span>
+                  <span
+                    className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                      result.executionMode === "deterministic-demo"
+                        ? "border border-slate-700 bg-slate-800 text-slate-300"
+                        : "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    }`}
+                  >
+                    {result.executionMode === "deterministic-demo"
+                      ? "Demo Mode ($0)"
+                      : `Live LLM (${result.executionMode})`}
+                  </span>
                 </div>
                 <div className="flex items-center gap-3 text-xs text-slate-400">
                   <span>
