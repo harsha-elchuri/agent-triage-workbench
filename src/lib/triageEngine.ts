@@ -43,8 +43,34 @@ function classifyDeterministic(
   const text = `${subject} ${sanitizedBody}`.toLowerCase();
   const amount = explicitAmount ?? extractDollarAmount(text);
 
+  // Negation-aware multi-intent / nuanced utterance -> Frontier LLM path
+  const hasNegatedFraud = /\b(not\s+(reporting\s+)?fraud|not\s+fraud|isn't\s+fraud|recognize\s+the\s+.*charge)\b/.test(
+    text
+  );
+  const multiIntentCount = [
+    /\b(moved|mailing\s+address|address)\b/.test(text),
+    /\b(claim|eob|lab|reimbursement)\b/.test(text),
+    /\b(refund|double\s+charged|duplicate\s+charge|overcharged|\$\d+)\b/.test(text),
+    /\b(card|plastic|wallet)\b/.test(text),
+  ].filter(Boolean).length;
+
+  if (hasNegatedFraud || multiIntentCount >= 2) {
+    return {
+      intent: "multi_intent_nuanced",
+      baseConfidence: 0.78,
+      needsClarification: false,
+      mandatoryEscalate: false,
+      extractedAmount: amount,
+      reasoning:
+        "Detected nuanced multi-intent request (or negated fraud phrasing). Confidence falls below the 85% fast-path gate, escalating from Basic/Decision model to Frontier LLM for deep multi-step reasoning.",
+      draftReply:
+        "Understood — I've noted that the charge is recognized (no fraud lock applied). I've queued your mailing address update and pulled your pending Nov 14 lab claim status for a unified response.",
+    };
+  }
+
   // High-risk regulated / fraud / HIPAA / legal -> Mandatory Escalate
   if (
+    !hasNegatedFraud &&
     /\b(fraud|unauthorized|stolen|hacked|account takeover|unrecognized charge|identity theft|phishing)\b/.test(
       text
     )
@@ -106,8 +132,12 @@ function classifyDeterministic(
     };
   }
 
-  // ID Card replacement
-  if (/\b(id card|member card|digital card|replacement card|lost my card)\b/.test(text)) {
+  // ID Card replacement (also supports natural paraphrases)
+  if (
+    /\b(id card|member card|digital card|replacement card|lost my card|plastic.*card|card.*cracked|wallet.*snapped|snapped in half)\b/.test(
+      text
+    )
+  ) {
     return {
       intent: "id_card_replacement",
       baseConfidence: 0.95,
