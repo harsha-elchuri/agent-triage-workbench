@@ -63,7 +63,7 @@ async function callGeminiJson<T>(
   modelId: string,
   prompt: string,
   apiKey: string,
-  maxOutputTokens = 350
+  maxOutputTokens = 1024
 ): Promise<{ parsed: T; inputTokens: number; outputTokens: number; latencyMs: number } | null> {
   const t0 = Date.now();
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${apiKey}`;
@@ -83,8 +83,10 @@ async function callGeminiJson<T>(
   const data = await res.json();
   const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!raw) return null;
+  const match = raw.match(/\{[\s\S]*\}/);
+  if (!match) return null;
   return {
-    parsed: JSON.parse(raw) as T,
+    parsed: JSON.parse(match[0]) as T,
     inputTokens: Number(data?.usageMetadata?.promptTokenCount || 200),
     outputTokens: Number(data?.usageMetadata?.candidatesTokenCount || 50),
     latencyMs: Date.now() - t0,
@@ -154,7 +156,7 @@ ${baseResult.redaction.sanitizedText}`;
       complexity: "simple" | "nuanced" | "regulated";
       calibratedConfidence: number;
       routeTo: DecisionRouteTarget;
-    }>(decisionModelId, decisionPrompt, geminiKey, 120);
+    }>(decisionModelId, decisionPrompt, geminiKey, 1024);
 
     if (!decRes) {
       return NextResponse.json(baseResult);
@@ -240,7 +242,7 @@ ${baseResult.redaction.sanitizedText}`;
       confidence: number;
       reasoning: string;
       draftReply: string;
-    }>(solverModelId, solverPrompt, geminiKey, 320);
+    }>(solverModelId, solverPrompt, geminiKey, 1024);
 
     if (!solveRes) {
       return NextResponse.json(baseResult);
