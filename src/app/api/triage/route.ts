@@ -103,8 +103,8 @@ ${baseResult.redaction.sanitizedText}`;
 
     if (body.routingStrategy === "small") {
       liveOutput =
-        (await callGeminiModel("gemini-2.5-flash-lite", prompt, geminiKey)) ??
-        (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+        (await callGeminiModel("gemini-3.5-flash-lite", prompt, geminiKey)) ??
+        (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey));
       if (liveOutput) {
         modelUsed = `${liveOutput.modelId} (Live Basic API)`;
         totalIn = liveOutput.inputTokens;
@@ -113,8 +113,9 @@ ${baseResult.redaction.sanitizedText}`;
       }
     } else if (body.routingStrategy === "frontier") {
       liveOutput =
-        (await callGeminiModel("gemini-2.5-pro", prompt, geminiKey)) ??
-        (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+        (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey)) ??
+        (await callGeminiModel("gemini-3.1-pro-preview", prompt, geminiKey)) ??
+        (await callGeminiModel("gemini-3.5-flash-lite", prompt, geminiKey));
       if (liveOutput) {
         modelUsed = `${liveOutput.modelId} (Live Frontier API)`;
         totalIn = liveOutput.inputTokens;
@@ -124,8 +125,8 @@ ${baseResult.redaction.sanitizedText}`;
     } else {
       // Confidence-Routed Hybrid: Small model first -> escalate to Frontier only if uncertain/complex
       const fast =
-        (await callGeminiModel("gemini-2.5-flash-lite", prompt, geminiKey)) ??
-        (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+        (await callGeminiModel("gemini-3.5-flash-lite", prompt, geminiKey)) ??
+        (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey));
       if (fast) {
         totalIn += fast.inputTokens;
         totalOut += fast.outputTokens;
@@ -140,8 +141,8 @@ ${baseResult.redaction.sanitizedText}`;
 
         if (needsEscalation) {
           const frontier =
-            (await callGeminiModel("gemini-2.5-pro", prompt, geminiKey)) ??
-            (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+            (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey)) ??
+            (await callGeminiModel("gemini-3.1-pro-preview", prompt, geminiKey));
           if (frontier) {
             totalIn += frontier.inputTokens;
             totalOut += frontier.outputTokens;
