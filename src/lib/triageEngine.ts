@@ -308,10 +308,28 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
     : runMockMcpTools(intent, amount, req.refundCapUsd, action === "ESCALATE");
   const toolLatency = toolCalls.reduce((acc, t) => acc + t.latencyMs, 0);
 
+  const complexity: "simple" | "nuanced" | "regulated" =
+    redaction.injectionDetected ||
+    intent === "fraud_dispute" ||
+    intent === "hipaa_phi_request" ||
+    action === "HITL_APPROVAL"
+      ? "regulated"
+      : intent === "multi_intent_nuanced" || action === "CLARIFY"
+      ? "nuanced"
+      : "simple";
+
+  const routeTo: "FAST_SOLVER" | "FRONTIER_LLM" | "HUMAN_ESCALATE" =
+    action === "ESCALATE"
+      ? "HUMAN_ESCALATE"
+      : modelTier === "routed-escalated-frontier" || modelTier === "claude-frontier"
+      ? "FRONTIER_LLM"
+      : "FAST_SOLVER";
+
   return {
     runId: `run_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
     timestamp: new Date().toISOString(),
     ticketId: req.ticketId ?? `TKT-${Math.floor(1000 + Math.random() * 9000)}`,
+    channel: req.channel,
     executionMode: "deterministic-demo",
     intent,
     action,
@@ -322,6 +340,15 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
     tokenUsage: { input: inTokens, output: outTokens },
     costUsd: Number(costUsd.toFixed(5)),
     redaction,
+    decisionTrace: {
+      model: "Decision Router (Demo Simulator)",
+      intent,
+      complexity,
+      calibratedConfidence: confidence,
+      routeTo,
+      latencyMs: 85,
+      outputTokens: 32,
+    },
     toolCalls,
     policyFlags,
     reasoning,

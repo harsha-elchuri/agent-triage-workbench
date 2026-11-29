@@ -35,17 +35,27 @@ export default function HomePage() {
   const [liveAvailable, setLiveAvailable] = useState({
     geminiConfigured: false,
     anthropicConfigured: false,
+    dailyUsed: 0,
+    dailyLimit: 50,
+    perMinuteLimit: 5,
   });
 
-  useEffect(() => {
+  function refreshQuota() {
     fetch("/api/triage")
       .then((r) => r.json())
-      .then((d) => setLiveAvailable(d))
+      .then((d) => setLiveAvailable((prev) => ({ ...prev, ...d })))
       .catch(() => {});
+  }
+
+  useEffect(() => {
+    refreshQuota();
   }, []);
 
   function handleResultLogged(res: TriageResult) {
     setAuditLog((prev) => [res, ...prev].slice(0, 50));
+    if (res.executionMode !== "deterministic-demo") {
+      refreshQuota();
+    }
   }
 
   function handleHitlDecision(runId: string, status: "APPROVED" | "REJECTED") {

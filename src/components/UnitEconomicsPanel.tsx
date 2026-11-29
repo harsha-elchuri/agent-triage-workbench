@@ -5,7 +5,19 @@ import { DollarSign, TrendingDown } from "lucide-react";
 import { MetricInfoButton } from "@/components/MetricInfoButton";
 import { GOLDEN_TICKETS } from "@/data/goldenDataset";
 import { runGoldenEvalSuite } from "@/lib/triageEngine";
-import type { RoutingStrategy } from "@/lib/types";
+import type { ChannelType, RoutingStrategy } from "@/lib/types";
+
+type EconChannel = "all" | ChannelType;
+
+const CHANNEL_PRESETS: Record<
+  EconChannel,
+  { label: string; defaultManualCost: number; defaultVolume: number }
+> = {
+  all: { label: "Blended Omnichannel", defaultManualCost: 6.5, defaultVolume: 50000 },
+  voice_transcript: { label: "Voice IVR ($9/call)", defaultManualCost: 9.0, defaultVolume: 30000 },
+  chat: { label: "Web Chat ($5.50/chat)", defaultManualCost: 5.5, defaultVolume: 40000 },
+  email: { label: "Email / Case ($6.50/case)", defaultManualCost: 6.5, defaultVolume: 20000 },
+};
 
 interface Props {
   autoResolveThreshold: number;
@@ -30,17 +42,32 @@ export function UnitEconomicsPanel({
   clarifyThreshold,
   refundCapUsd,
 }: Props) {
+  const [econChannel, setEconChannel] = useState<EconChannel>("all");
   const [monthlyVolume, setMonthlyVolume] = useState(50000);
   const [manualCostPerTicket, setManualCostPerTicket] = useState(6.5);
   const [platformFeePerTicket, setPlatformFeePerTicket] = useState(0.08);
   const [reworkMultiplier, setReworkMultiplier] = useState(2.0);
+
+  function selectChannel(ch: EconChannel) {
+    setEconChannel(ch);
+    setManualCostPerTicket(CHANNEL_PRESETS[ch].defaultManualCost);
+    setMonthlyVolume(CHANNEL_PRESETS[ch].defaultVolume);
+  }
+
+  const scopedTickets = useMemo(
+    () =>
+      econChannel === "all"
+        ? GOLDEN_TICKETS
+        : GOLDEN_TICKETS.filter((t) => t.channel === econChannel),
+    [econChannel]
+  );
 
   const rows: StrategyRow[] = useMemo(() => {
     const manualMonthly = monthlyVolume * manualCostPerTicket;
 
     const evalStrategy = (label: string, strategy: RoutingStrategy): StrategyRow => {
       const s = runGoldenEvalSuite(
-        GOLDEN_TICKETS,
+        scopedTickets,
         strategy,
         autoResolveThreshold,
         clarifyThreshold,
@@ -89,6 +116,7 @@ export function UnitEconomicsPanel({
       evalStrategy("Confidence-Routed Hybrid (Recommended)", "routed"),
     ];
   }, [
+    scopedTickets,
     monthlyVolume,
     manualCostPerTicket,
     platformFeePerTicket,
@@ -107,6 +135,29 @@ export function UnitEconomicsPanel({
 
   return (
     <div className="space-y-5">
+      {/* Per-Channel Baseline Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+        <div className="text-xs font-semibold text-slate-200">
+          Channel Economics Baseline (Voice vs. Chat vs. Email)
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {(["all", "voice_transcript", "chat", "email"] as EconChannel[]).map((ch) => (
+            <button
+              key={ch}
+              type="button"
+              onClick={() => selectChannel(ch)}
+              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                econChannel === ch
+                  ? "border-emerald-400 bg-emerald-500/20 text-emerald-100"
+                  : "border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {CHANNEL_PRESETS[ch].label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Assumption Sliders */}
       <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4 md:grid-cols-4">
         <div>

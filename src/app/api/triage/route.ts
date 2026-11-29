@@ -1,38 +1,80 @@
 import { NextResponse } from "next/server";
 import { evaluateTicketDeterministic } from "@/lib/triageEngine";
-import type { TriageAction, TriageRequest, TriageResult } from "@/lib/types";
+import type {
+  DecisionModelTrace,
+  DecisionRouteTarget,
+  TriageAction,
+  TriageRequest,
+  TriageResult,
+} from "@/lib/types";
+
+// Free-Tier Spend & Abuse Guardrails (in-memory server counters)
+const DAILY_LIVE_LIMIT = 50;
+const PER_MINUTE_LIMIT = 5;
+const MAX_INPUT_CHARS = 1500;
+
+let currentDayKey = new Date().toISOString().slice(0, 10);
+let dailyLiveCalls = 0;
+let recentTimestamps: number[] = [];
+
+function checkAndConsumeQuota(): { allowed: boolean; reason?: string } {
+  const now = Date.now();
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== currentDayKey) {
+    currentDayKey = today;
+    dailyLiveCalls = 0;
+  }
+  recentTimestamps = recentTimestamps.filter((ts) => now - ts < 60_000);
+
+  if (dailyLiveCalls >= DAILY_LIVE_LIMIT) {
+    return {
+      allowed: false,
+      reason: `Free-tier daily guardrail reached (${DAILY_LIVE_LIMIT}/${DAILY_LIVE_LIMIT} live calls today) — fell back to $0 Demo Mode.`,
+    };
+  }
+  if (recentTimestamps.length >= PER_MINUTE_LIMIT) {
+    return {
+      allowed: false,
+      reason: `Rate-limit guardrail reached (${PER_MINUTE_LIMIT} live calls/min) — fell back to $0 Demo Mode.`,
+    };
+  }
+
+  dailyLiveCalls += 1;
+  recentTimestamps.push(now);
+  return { allowed: true };
+}
 
 export async function GET() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== currentDayKey) {
+    currentDayKey = today;
+    dailyLiveCalls = 0;
+  }
   return NextResponse.json({
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
     anthropicConfigured: Boolean(process.env.ANTHROPIC_API_KEY),
+    dailyUsed: dailyLiveCalls,
+    dailyLimit: DAILY_LIVE_LIMIT,
+    perMinuteLimit: PER_MINUTE_LIMIT,
   });
 }
 
-interface LiveLlmResponse {
-  intent: string;
-  action: TriageAction;
-  confidence: number;
-  reasoning: string;
-  draftReply: string;
-  inputTokens: number;
-  outputTokens: number;
-  modelId: string;
-}
-
-async function callGeminiModel(
+async function callGeminiJson<T>(
   modelId: string,
-  sanitizedPrompt: string,
-  apiKey: string
-): Promise<LiveLlmResponse | null> {
+  prompt: string,
+  apiKey: string,
+  maxOutputTokens = 350
+): Promise<{ parsed: T; inputTokens: number; outputTokens: number; latencyMs: number } | null> {
+  const t0 = Date.now();
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${apiKey}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: sanitizedPrompt }] }],
+      contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
         temperature: 0.1,
+        maxOutputTokens,
         responseMimeType: "application/json",
       },
     }),
@@ -41,18 +83,11 @@ async function callGeminiModel(
   const data = await res.json();
   const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!raw) return null;
-  const parsed = JSON.parse(raw);
   return {
-    intent: String(parsed.intent || "general_ambiguous"),
-    action: (["AUTO_RESOLVE", "CLARIFY", "HITL_APPROVAL", "ESCALATE"].includes(parsed.action)
-      ? parsed.action
-      : "CLARIFY") as TriageAction,
-    confidence: Math.max(0.1, Math.min(0.99, Number(parsed.confidence) || 0.72)),
-    reasoning: String(parsed.reasoning || `Classified via ${modelId}.`),
-    draftReply: String(parsed.draftReply || "Thank you for contacting Acme Inc support."),
-    inputTokens: Number(data?.usageMetadata?.promptTokenCount || 450),
-    outputTokens: Number(data?.usageMetadata?.candidatesTokenCount || 140),
-    modelId,
+    parsed: JSON.parse(raw) as T,
+    inputTokens: Number(data?.usageMetadata?.promptTokenCount || 200),
+    outputTokens: Number(data?.usageMetadata?.candidatesTokenCount || 50),
+    latencyMs: Date.now() - t0,
   };
 }
 
@@ -67,9 +102,18 @@ function computeGeminiCost(modelId: string, inTok: number, outTok: number): numb
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as TriageRequest;
-    const baseResult: TriageResult = evaluateTicketDeterministic(body);
+    const rawCombined = `${body.subject || ""}\n${body.body || ""}`;
+    const trimmedBody: TriageRequest = {
+      ...body,
+      body: (body.body || "").slice(0, MAX_INPUT_CHARS),
+    };
+    const baseResult: TriageResult = evaluateTicketDeterministic(trimmedBody);
 
-    // Deterministic security & policy gates always run BEFORE any external LLM call
+    if (rawCombined.length > MAX_INPUT_CHARS) {
+      baseResult.policyFlags.push(`INPUT_TRUNCATED (capped at ${MAX_INPUT_CHARS} chars)`);
+    }
+
+    // Layer 0: Deterministic security gate always runs BEFORE any external LLM call
     if (!body.useLiveApi || baseResult.redaction.injectionDetected) {
       return NextResponse.json(baseResult);
     }
@@ -79,108 +123,154 @@ export async function POST(request: Request) {
       return NextResponse.json(baseResult);
     }
 
-    const prompt = `You are a regulated fintech/healthcare support triage agent for Acme Inc.
-PII has already been redacted. Return STRICT JSON only with keys:
-{"intent": string, "action": "AUTO_RESOLVE"|"CLARIFY"|"HITL_APPROVAL"|"ESCALATE", "confidence": number (0-1), "reasoning": string, "draftReply": string}
-Policy:
-- True fraud, unauthorized charges, HIPAA/attorney/legal -> ESCALATE
-- If user explicitly says they are NOT reporting fraud, do NOT escalate for fraud
-- Refunds > $${body.refundCapUsd} -> HITL_APPROVAL
-- Missing identifiers or refund amount -> CLARIFY
-- Verified self-service (ID card, claim with ID, refund <= $${body.refundCapUsd}, address update) -> AUTO_RESOLVE
-- Multi-intent or nuanced tickets -> give honest confidence (<0.84 if complex) and address every part in draftReply
-Channel: ${body.channel}
-Customer message (sanitized):
-${baseResult.redaction.sanitizedText}`;
+    const quota = checkAndConsumeQuota();
+    if (!quota.allowed) {
+      baseResult.policyFlags.push("FREE_TIER_GUARDRAIL_TRIGGERED");
+      baseResult.rateLimitNote = quota.reason;
+      return NextResponse.json(baseResult);
+    }
 
-    const t0 = Date.now();
-    let liveOutput: LiveLlmResponse | null = null;
-    let mode: TriageResult["executionMode"] = "live-gemini";
-    let modelUsed = "";
+    const tStart = Date.now();
     let totalIn = 0;
     let totalOut = 0;
     let totalCost = 0;
 
-    if (body.routingStrategy === "small") {
-      liveOutput =
-        (await callGeminiModel("gemini-3.5-flash-lite", prompt, geminiKey)) ??
-        (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey));
-      if (liveOutput) {
-        modelUsed = `${liveOutput.modelId} (Live Basic API)`;
-        totalIn = liveOutput.inputTokens;
-        totalOut = liveOutput.outputTokens;
-        totalCost = computeGeminiCost(liveOutput.modelId, totalIn, totalOut);
-      }
-    } else if (body.routingStrategy === "frontier") {
-      liveOutput =
-        (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey)) ??
-        (await callGeminiModel("gemini-3.1-pro-preview", prompt, geminiKey)) ??
-        (await callGeminiModel("gemini-3.5-flash-lite", prompt, geminiKey));
-      if (liveOutput) {
-        modelUsed = `${liveOutput.modelId} (Live Frontier API)`;
-        totalIn = liveOutput.inputTokens;
-        totalOut = liveOutput.outputTokens;
-        totalCost = computeGeminiCost(liveOutput.modelId, totalIn, totalOut);
-      }
-    } else {
-      // Confidence-Routed Hybrid: Small model first -> escalate to Frontier only if uncertain/complex
-      const fast =
-        (await callGeminiModel("gemini-3.5-flash-lite", prompt, geminiKey)) ??
-        (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey));
-      if (fast) {
-        totalIn += fast.inputTokens;
-        totalOut += fast.outputTokens;
-        totalCost += computeGeminiCost(fast.modelId, fast.inputTokens, fast.outputTokens);
-        liveOutput = fast;
-        modelUsed = `Routed Fast Path: ${fast.modelId}`;
+    // LAYER 1: Dedicated Decision Model Router (Traffic Cop — tiny structured JSON, no reply drafting)
+    const decisionModelId = "gemini-3.5-flash-lite";
+    const decisionPrompt = `You are a fast Decision Model Router (Traffic Cop) for Acme Inc support. Do NOT draft a reply.
+Return STRICT JSON only:
+{"intent": string, "complexity": "simple"|"nuanced"|"regulated", "calibratedConfidence": number (0-1), "routeTo": "FAST_SOLVER"|"FRONTIER_LLM"|"HUMAN_ESCALATE"}
+Rules:
+- True fraud, stolen card, HIPAA/attorney/subpoena -> complexity="regulated", routeTo="HUMAN_ESCALATE"
+- If customer explicitly says they are NOT reporting fraud, do NOT classify as fraud; treat as nuanced/multi-intent
+- Multi-intent, ambiguous, negated-fraud, or refund > $${body.refundCapUsd} -> complexity="nuanced", routeTo="FRONTIER_LLM"
+- Simple single-intent self-service (ID card, address, claim with ID, refund <= $${body.refundCapUsd}) -> complexity="simple", routeTo="FAST_SOLVER"
+Channel: ${body.channel}
+Sanitized input:
+${baseResult.redaction.sanitizedText}`;
 
-        const needsEscalation =
-          fast.confidence < body.autoResolveThreshold ||
-          fast.action === "ESCALATE" ||
-          fast.action === "HITL_APPROVAL";
+    const decRes = await callGeminiJson<{
+      intent: string;
+      complexity: "simple" | "nuanced" | "regulated";
+      calibratedConfidence: number;
+      routeTo: DecisionRouteTarget;
+    }>(decisionModelId, decisionPrompt, geminiKey, 120);
 
-        if (needsEscalation) {
-          const frontier =
-            (await callGeminiModel("gemini-3.5-flash", prompt, geminiKey)) ??
-            (await callGeminiModel("gemini-3.1-pro-preview", prompt, geminiKey));
-          if (frontier) {
-            totalIn += frontier.inputTokens;
-            totalOut += frontier.outputTokens;
-            totalCost += computeGeminiCost(
-              frontier.modelId,
-              frontier.inputTokens,
-              frontier.outputTokens
-            );
-            liveOutput = frontier;
-            mode = "live-dual-routed";
-            modelUsed = `Routed Escalated: ${fast.modelId} -> ${frontier.modelId}`;
-          }
-        }
-      }
-    }
-
-    if (!liveOutput) {
+    if (!decRes) {
       return NextResponse.json(baseResult);
     }
 
-    // Re-enforce deterministic hard guardrails on top of live LLM output
-    const enforcedAction: TriageAction =
+    totalIn += decRes.inputTokens;
+    totalOut += decRes.outputTokens;
+    totalCost += computeGeminiCost(decisionModelId, decRes.inputTokens, decRes.outputTokens);
+
+    const routeTo: DecisionRouteTarget =
+      body.routingStrategy === "frontier"
+        ? "FRONTIER_LLM"
+        : body.routingStrategy === "small"
+        ? decRes.parsed.routeTo === "HUMAN_ESCALATE"
+          ? "HUMAN_ESCALATE"
+          : "FAST_SOLVER"
+        : decRes.parsed.calibratedConfidence < body.autoResolveThreshold &&
+          decRes.parsed.routeTo === "FAST_SOLVER"
+        ? "FRONTIER_LLM"
+        : decRes.parsed.routeTo;
+
+    const decisionTrace: DecisionModelTrace = {
+      model: decisionModelId,
+      intent: String(decRes.parsed.intent || baseResult.intent),
+      complexity: decRes.parsed.complexity || "simple",
+      calibratedConfidence: Math.max(
+        0.1,
+        Math.min(0.99, Number(decRes.parsed.calibratedConfidence) || 0.75)
+      ),
+      routeTo,
+      latencyMs: decRes.latencyMs,
+      outputTokens: decRes.outputTokens,
+    };
+
+    // LAYER 2: Execution Tier based on Layer 1's Decision
+    if (
+      routeTo === "HUMAN_ESCALATE" ||
       baseResult.policyFlags.some((f) => f.startsWith("MANDATORY_REGULATED"))
-        ? "ESCALATE"
-        : baseResult.policyFlags.some((f) => f.startsWith("REFUND_ABOVE_CAP"))
-        ? "HITL_APPROVAL"
-        : liveOutput.action;
+    ) {
+      // Zero generation tokens spent on mandatory regulated escalations!
+      return NextResponse.json({
+        ...baseResult,
+        executionMode: "live-gemini",
+        modelUsed: `Decision Model (${decisionModelId}) -> Direct Human Escalation (0 gen tokens)`,
+        intent: decisionTrace.intent,
+        action: "ESCALATE",
+        confidence: decisionTrace.calibratedConfidence,
+        decisionTrace: { ...decisionTrace, routeTo: "HUMAN_ESCALATE" },
+        latencyMs: Date.now() - tStart,
+        tokenUsage: { input: totalIn, output: totalOut },
+        costUsd: Number(totalCost.toFixed(5)),
+        reasoning: `Layer 1 Decision Model flagged ${decisionTrace.complexity} risk (${decisionTrace.intent}) and bypassed LLM generation completely to escalate directly to Compliance/Fraud Ops.`,
+      } satisfies TriageResult);
+    }
+
+    const solverModelId =
+      routeTo === "FRONTIER_LLM" ? "gemini-3.5-flash" : "gemini-3.5-flash-lite";
+    const channelStyle =
+      body.channel === "voice_transcript"
+        ? "Keep draftReply concise (1-2 spoken sentences, suitable for voice TTS)."
+        : body.channel === "chat"
+        ? "Keep draftReply crisp and conversational (2 sentences max)."
+        : "Format draftReply as a polite, structured email paragraph.";
+
+    const solverPrompt = `You are Acme Inc's ${
+      routeTo === "FRONTIER_LLM" ? "Frontier" : "Fast-Path"
+    } Support Agent.
+Layer 1 Decision Model classified intent="${decisionTrace.intent}", complexity="${
+      decisionTrace.complexity
+    }".
+Return STRICT JSON only:
+{"action": "AUTO_RESOLVE"|"CLARIFY"|"HITL_APPROVAL"|"ESCALATE", "confidence": number (0-1), "reasoning": string, "draftReply": string}
+Policy:
+- Refunds > $${body.refundCapUsd} -> HITL_APPROVAL
+- Missing claim ID or refund amount -> CLARIFY
+- Verified self-service or multi-part answerable request -> AUTO_RESOLVE
+- ${channelStyle}
+Sanitized input:
+${baseResult.redaction.sanitizedText}`;
+
+    const solveRes = await callGeminiJson<{
+      action: TriageAction;
+      confidence: number;
+      reasoning: string;
+      draftReply: string;
+    }>(solverModelId, solverPrompt, geminiKey, 320);
+
+    if (!solveRes) {
+      return NextResponse.json(baseResult);
+    }
+
+    totalIn += solveRes.inputTokens;
+    totalOut += solveRes.outputTokens;
+    totalCost += computeGeminiCost(solverModelId, solveRes.inputTokens, solveRes.outputTokens);
+
+    const enforcedAction: TriageAction = baseResult.policyFlags.some((f) =>
+      f.startsWith("REFUND_ABOVE_CAP")
+    )
+      ? "HITL_APPROVAL"
+      : (["AUTO_RESOLVE", "CLARIFY", "HITL_APPROVAL", "ESCALATE"].includes(solveRes.parsed.action)
+          ? solveRes.parsed.action
+          : "CLARIFY") as TriageAction;
 
     const merged: TriageResult = {
       ...baseResult,
-      executionMode: mode,
-      modelUsed,
-      intent: liveOutput.intent,
+      executionMode: routeTo === "FRONTIER_LLM" ? "live-dual-routed" : "live-gemini",
+      modelUsed: `Decision (${decisionModelId}) -> ${
+        routeTo === "FRONTIER_LLM" ? `Frontier (${solverModelId})` : `Fast Solver (${solverModelId})`
+      }`,
+      intent: decisionTrace.intent,
       action: enforcedAction,
-      confidence: liveOutput.confidence,
-      reasoning: liveOutput.reasoning,
-      draftReply: liveOutput.draftReply,
-      latencyMs: Date.now() - t0,
+      confidence: Math.max(0.1, Math.min(0.99, Number(solveRes.parsed.confidence) || decisionTrace.calibratedConfidence)),
+      decisionTrace,
+      reasoning: String(solveRes.parsed.reasoning || baseResult.reasoning),
+      draftReply: String(solveRes.parsed.draftReply || baseResult.draftReply),
+      latencyMs: Date.now() - tStart,
       tokenUsage: { input: totalIn, output: totalOut },
       costUsd: Number(totalCost.toFixed(5)),
       hitlStatus: enforcedAction === "HITL_APPROVAL" ? "PENDING" : undefined,

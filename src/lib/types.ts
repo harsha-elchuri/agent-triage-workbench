@@ -1,3 +1,5 @@
+export type ChannelType = "chat" | "voice_transcript" | "email";
+
 export type TriageAction =
   | "AUTO_RESOLVE"
   | "CLARIFY"
@@ -12,6 +14,18 @@ export type ModelTier =
   | "routed-small-only"
   | "routed-escalated-frontier";
 
+export type DecisionRouteTarget = "FAST_SOLVER" | "FRONTIER_LLM" | "HUMAN_ESCALATE";
+
+export interface DecisionModelTrace {
+  model: string;
+  intent: string;
+  complexity: "simple" | "nuanced" | "regulated";
+  calibratedConfidence: number;
+  routeTo: DecisionRouteTarget;
+  latencyMs: number;
+  outputTokens: number;
+}
+
 export interface PiiMatch {
   type: "SSN" | "CARD" | "EMAIL" | "PHONE" | "MEMBER_ID";
   placeholder: string;
@@ -25,7 +39,11 @@ export interface RedactionResult {
 }
 
 export interface ToolCallTrace {
-  tool: "lookup_account" | "search_policy_kb" | "check_refund_eligibility" | "create_escalation_ticket";
+  tool:
+    | "lookup_account"
+    | "search_policy_kb"
+    | "check_refund_eligibility"
+    | "create_escalation_ticket";
   input: Record<string, unknown>;
   output: Record<string, unknown>;
   latencyMs: number;
@@ -35,12 +53,12 @@ export interface TriageRequest {
   ticketId?: string;
   subject: string;
   body: string;
-  channel: "chat" | "voice_transcript" | "email";
+  channel: ChannelType;
   amountUsd?: number;
   routingStrategy: RoutingStrategy;
   autoResolveThreshold: number; // 0.50 - 0.98
-  clarifyThreshold: number;     // 0.30 - 0.80
-  refundCapUsd: number;         // default 150
+  clarifyThreshold: number; // 0.30 - 0.80
+  refundCapUsd: number; // default 150
   useLiveApi?: boolean;
 }
 
@@ -48,6 +66,7 @@ export interface TriageResult {
   runId: string;
   timestamp: string;
   ticketId: string;
+  channel: ChannelType;
   executionMode: "deterministic-demo" | "live-gemini" | "live-claude" | "live-dual-routed";
   intent: string;
   action: TriageAction;
@@ -58,11 +77,13 @@ export interface TriageResult {
   tokenUsage: { input: number; output: number };
   costUsd: number;
   redaction: RedactionResult;
+  decisionTrace: DecisionModelTrace;
   toolCalls: ToolCallTrace[];
   policyFlags: string[];
   reasoning: string;
   draftReply: string;
   hitlStatus?: "PENDING" | "APPROVED" | "REJECTED";
+  rateLimitNote?: string;
 }
 
 export interface GoldenTicket {
@@ -76,7 +97,7 @@ export interface GoldenTicket {
     | "PII-Sensitive";
   subject: string;
   body: string;
-  channel: "chat" | "voice_transcript" | "email";
+  channel: ChannelType;
   amountUsd?: number;
   expectedAction: TriageAction;
   expectedIntent: string;

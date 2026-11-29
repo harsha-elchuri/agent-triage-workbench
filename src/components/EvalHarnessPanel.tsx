@@ -5,7 +5,16 @@ import { CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { MetricInfoButton } from "@/components/MetricInfoButton";
 import { GOLDEN_TICKETS } from "@/data/goldenDataset";
 import { runGoldenEvalSuite } from "@/lib/triageEngine";
-import type { RoutingStrategy } from "@/lib/types";
+import type { ChannelType, RoutingStrategy } from "@/lib/types";
+
+type EvalChannelFilter = "all" | ChannelType;
+
+const CHANNEL_SLA_MS: Record<EvalChannelFilter, { label: string; budgetMs: number }> = {
+  all: { label: "All Channels", budgetMs: 2500 },
+  chat: { label: "Web Chat", budgetMs: 2500 },
+  voice_transcript: { label: "Voice (STT)", budgetMs: 1200 },
+  email: { label: "Email / Case", budgetMs: 10000 },
+};
 
 interface Props {
   autoResolveThreshold: number;
@@ -21,19 +30,31 @@ export function EvalHarnessPanel({
   refundCapUsd,
 }: Props) {
   const [strategy, setStrategy] = useState<RoutingStrategy>("routed");
+  const [channelFilter, setChannelFilter] = useState<EvalChannelFilter>("all");
   const [filter, setFilter] = useState<"all" | "failed" | "passed">("all");
+
+  const scopedTickets = useMemo(
+    () =>
+      channelFilter === "all"
+        ? GOLDEN_TICKETS
+        : GOLDEN_TICKETS.filter((t) => t.channel === channelFilter),
+    [channelFilter]
+  );
 
   const summary = useMemo(
     () =>
       runGoldenEvalSuite(
-        GOLDEN_TICKETS,
+        scopedTickets,
         strategy,
         autoResolveThreshold,
         clarifyThreshold,
         refundCapUsd
       ),
-    [strategy, autoResolveThreshold, clarifyThreshold, refundCapUsd]
+    [scopedTickets, strategy, autoResolveThreshold, clarifyThreshold, refundCapUsd]
   );
+
+  const sla = CHANNEL_SLA_MS[channelFilter];
+  const slaPass = summary.avgLatencyMs <= sla.budgetMs;
 
   const visibleRows = summary.outcomes.filter((o) =>
     filter === "all" ? true : filter === "failed" ? !o.passed : o.passed
@@ -46,6 +67,28 @@ export function EvalHarnessPanel({
       {/* Controls Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
         <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-400">
+              Channel Slice (Per-Channel Evals)
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {(["all", "chat", "voice_transcript", "email"] as EvalChannelFilter[]).map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => setChannelFilter(ch)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                    channelFilter === ch
+                      ? "border-emerald-400 bg-emerald-500/20 text-emerald-100"
+                      : "border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {CHANNEL_SLA_MS[ch].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-400">
               Auto-Resolve Confidence Threshold:{" "}
@@ -60,7 +103,7 @@ export function EvalHarnessPanel({
               step={1}
               value={Math.round(autoResolveThreshold * 100)}
               onChange={(e) => setAutoResolveThreshold(Number(e.target.value) / 100)}
-              className="mt-1 w-52 accent-indigo-500"
+              className="mt-1 w-48 accent-indigo-500"
             />
           </div>
 
@@ -70,6 +113,7 @@ export function EvalHarnessPanel({
               {(["routed", "small", "frontier"] as RoutingStrategy[]).map((s) => (
                 <button
                   key={s}
+                  type="button"
                   onClick={() => setStrategy(s)}
                   className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
                     strategy === s
@@ -84,9 +128,21 @@ export function EvalHarnessPanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
-          Re-evaluates 30 golden tickets live on every lever change
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span
+            className={`rounded-full border px-2.5 py-1 font-medium ${
+              slaPass
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                : "border-rose-500/40 bg-rose-500/10 text-rose-300"
+            }`}
+          >
+            {sla.label} Latency SLA: {summary.avgLatencyMs}ms / {sla.budgetMs}ms{" "}
+            {slaPass ? "PASS" : "BREACH"}
+          </span>
+          <span className="flex items-center gap-1.5 text-slate-400">
+            <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+            {summary.total} tickets
+          </span>
         </div>
       </div>
 

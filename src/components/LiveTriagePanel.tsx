@@ -188,7 +188,13 @@ interface Props {
   autoResolveThreshold: number;
   clarifyThreshold: number;
   refundCapUsd: number;
-  liveAvailable: { geminiConfigured: boolean; anthropicConfigured: boolean };
+  liveAvailable: {
+    geminiConfigured: boolean;
+    anthropicConfigured: boolean;
+    dailyUsed?: number;
+    dailyLimit?: number;
+    perMinuteLimit?: number;
+  };
   onResultLogged: (res: TriageResult) => void;
   onHitlDecision: (runId: string, status: "APPROVED" | "REJECTED") => void;
 }
@@ -443,10 +449,17 @@ export function LiveTriagePanel({
 
               <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2">
                 <div>
-                  <div className="text-xs font-medium text-slate-200">Execution Mode</div>
+                  <div className="text-xs font-medium text-slate-200">
+                    Execution Mode{" "}
+                    {hasLiveKey && (
+                      <span className="ml-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                        {liveAvailable.dailyUsed ?? 0}/{liveAvailable.dailyLimit ?? 50} live calls today
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-slate-400">
                     {hasLiveKey
-                      ? "Live API keys detected (toggle optional)"
+                      ? `Free-tier guardrail active: max ${liveAvailable.dailyLimit ?? 50}/day · ${liveAvailable.perMinuteLimit ?? 5}/min · 1,500 chars`
                       : "Demo Mode ($0 — modeled latency/cost; add API key in .env.local for live LLM)"}
                   </div>
                 </div>
@@ -582,12 +595,17 @@ export function LiveTriagePanel({
                 )}
               </div>
 
-              {/* PII & Guardrail Gate */}
+              {/* Layer 0: PII & Guardrail Gate */}
               <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-4">
                 <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-emerald-300">
                   <ShieldCheck className="h-4 w-4" />
-                  Pre-LLM Guardrail &amp; PII Redaction Gate
+                  Layer 0 · Deterministic Security, Spend Cap &amp; PII Gate
                 </div>
+                {result.rateLimitNote && (
+                  <div className="mb-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
+                    {result.rateLimitNote}
+                  </div>
+                )}
                 {result.policyFlags.length > 0 ? (
                   <div className="mb-2 flex flex-wrap gap-1.5">
                     {result.policyFlags.map((flag, idx) => (
@@ -607,6 +625,45 @@ export function LiveTriagePanel({
                 <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-[#04070d] p-2.5 text-xs text-slate-300">
                   {result.redaction.sanitizedText}
                 </pre>
+              </div>
+
+              {/* Layer 1: Decision Model Router (Traffic Cop) */}
+              <div className="rounded-xl border border-purple-500/30 bg-slate-950/90 p-4">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-purple-300">
+                    <Zap className="h-4 w-4" />
+                    Layer 1 · Decision Model Router (Traffic Cop — No Reply Drafting)
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    {result.decisionTrace.latencyMs}ms · {result.decisionTrace.outputTokens} out tok
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                  <div className="rounded bg-[#04070d] p-2">
+                    <div className="text-[10px] uppercase text-slate-500">Route Target</div>
+                    <div className="mt-0.5 font-mono font-semibold text-purple-200">
+                      {result.decisionTrace.routeTo}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#04070d] p-2">
+                    <div className="text-[10px] uppercase text-slate-500">Complexity</div>
+                    <div className="mt-0.5 font-mono text-slate-200">
+                      {result.decisionTrace.complexity}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#04070d] p-2">
+                    <div className="text-[10px] uppercase text-slate-500">Calibrated Conf</div>
+                    <div className="mt-0.5 font-mono text-emerald-300">
+                      {Math.round(result.decisionTrace.calibratedConfidence * 100)}%
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#04070d] p-2">
+                    <div className="text-[10px] uppercase text-slate-500">Router Model</div>
+                    <div className="mt-0.5 truncate font-mono text-slate-300" title={result.decisionTrace.model}>
+                      {result.decisionTrace.model}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* MCP Tool Calls */}

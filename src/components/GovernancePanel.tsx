@@ -53,6 +53,7 @@ export function GovernancePanel({ auditLog, refundCapUsd, setRefundCapUsd }: Pro
               <thead className="border-b border-slate-800 text-slate-400">
                 <tr>
                   <th className="pb-2 pr-3">Time</th>
+                  <th className="pb-2 pr-3">Channel</th>
                   <th className="pb-2 pr-3">Ticket</th>
                   <th className="pb-2 pr-3">Action</th>
                   <th className="pb-2 pr-3">HITL</th>
@@ -66,6 +67,9 @@ export function GovernancePanel({ auditLog, refundCapUsd, setRefundCapUsd }: Pro
                   <tr key={r.runId}>
                     <td className="py-2 pr-3 font-mono text-slate-400">
                       {r.timestamp.slice(11, 19)}
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-cyan-300">
+                      {r.channel === "voice_transcript" ? "voice" : r.channel}
                     </td>
                     <td className="py-2 pr-3 font-mono text-slate-200">{r.ticketId}</td>
                     <td className="py-2 pr-3 font-mono font-semibold text-indigo-300">{r.action}</td>
@@ -116,12 +120,14 @@ export function GovernancePanel({ auditLog, refundCapUsd, setRefundCapUsd }: Pro
               (e.g., Gemini Flash ↔ Claude Sonnet) so single-vendor outages never drop customer
               service.
             </p>
-            <h4 className="pt-2 font-semibold text-white">4. Scoped Tool Permissions &amp; Fourth-Party Audit</h4>
+            <h4 className="pt-2 font-semibold text-white">4. Scoped Tool Permissions &amp; Per-Channel Controls</h4>
             <p>
               MCP tools enforce least-privilege read/write scopes (`read_status_only` vs. supervisor
-              refund queue). Full vendor chain (inference provider, data retention terms, zero-train
-              agreements, and spend caps) is reviewed with Security &amp; Legal prior to production
-              traffic.
+              refund queue). Channel-specific controls apply automatically:{" "}
+              <strong>Voice</strong> enforces TCPA disclosure + verbal read-back confirmation before
+              executing actions and a `&le;1.2s` latency SLA; <strong>Web Chat</strong> enforces
+              session-timeout re-authentication; <strong>Email</strong> enforces outbound PII
+              stripping on every generated reply.
             </p>
           </div>
         </div>
