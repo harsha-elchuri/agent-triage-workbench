@@ -9,10 +9,7 @@ export async function GET() {
   });
 }
 
-async function callGeminiLive(
-  sanitizedPrompt: string,
-  apiKey: string
-): Promise<{
+interface LiveLlmResponse {
   intent: string;
   action: TriageAction;
   confidence: number;
@@ -20,8 +17,15 @@ async function callGeminiLive(
   draftReply: string;
   inputTokens: number;
   outputTokens: number;
-} | null> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+  modelId: string;
+}
+
+async function callGeminiModel(
+  modelId: string,
+  sanitizedPrompt: string,
+  apiKey: string
+): Promise<LiveLlmResponse | null> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${apiKey}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -43,58 +47,21 @@ async function callGeminiLive(
     action: (["AUTO_RESOLVE", "CLARIFY", "HITL_APPROVAL", "ESCALATE"].includes(parsed.action)
       ? parsed.action
       : "CLARIFY") as TriageAction,
-    confidence: Math.max(0.1, Math.min(0.99, Number(parsed.confidence) || 0.7)),
-    reasoning: String(parsed.reasoning || "Classified via Gemini live API."),
-    draftReply: String(parsed.draftReply || "Thank you for contacting support."),
+    confidence: Math.max(0.1, Math.min(0.99, Number(parsed.confidence) || 0.72)),
+    reasoning: String(parsed.reasoning || `Classified via ${modelId}.`),
+    draftReply: String(parsed.draftReply || "Thank you for contacting Acme Inc support."),
     inputTokens: Number(data?.usageMetadata?.promptTokenCount || 450),
     outputTokens: Number(data?.usageMetadata?.candidatesTokenCount || 140),
+    modelId,
   };
 }
 
-async function callClaudeLive(
-  sanitizedPrompt: string,
-  apiKey: string
-): Promise<{
-  intent: string;
-  action: TriageAction;
-  confidence: number;
-  reasoning: string;
-  draftReply: string;
-  inputTokens: number;
-  outputTokens: number;
-} | null> {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 450,
-      temperature: 0.1,
-      messages: [{ role: "user", content: sanitizedPrompt }],
-    }),
-  });
-  if (!res.ok) return null;
-  const data = await res.json();
-  const raw = data?.content?.[0]?.text;
-  if (!raw) return null;
-  const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) return null;
-  const parsed = JSON.parse(jsonMatch[0]);
-  return {
-    intent: String(parsed.intent || "general_ambiguous"),
-    action: (["AUTO_RESOLVE", "CLARIFY", "HITL_APPROVAL", "ESCALATE"].includes(parsed.action)
-      ? parsed.action
-      : "CLARIFY") as TriageAction,
-    confidence: Math.max(0.1, Math.min(0.99, Number(parsed.confidence) || 0.75)),
-    reasoning: String(parsed.reasoning || "Classified via Claude live API."),
-    draftReply: String(parsed.draftReply || "Thank you for contacting support."),
-    inputTokens: Number(data?.usage?.input_tokens || 520),
-    outputTokens: Number(data?.usage?.output_tokens || 180),
-  };
+function computeGeminiCost(modelId: string, inTok: number, outTok: number): number {
+  const isSmall = modelId.includes("lite");
+  const isPro = modelId.includes("pro");
+  const inRate = isSmall ? 0.0001 : isPro ? 0.00125 : 0.0003;
+  const outRate = isSmall ? 0.0004 : isPro ? 0.005 : 0.0025;
+  return Number(((inTok / 1000) * inRate + (outTok / 1000) * outRate).toFixed(5));
 }
 
 export async function POST(request: Request) {
@@ -108,8 +75,7 @@ export async function POST(request: Request) {
     }
 
     const geminiKey = process.env.GEMINI_API_KEY;
-    const anthropicKey = process.env.ANTHROPIC_API_KEY;
-    if (!geminiKey && !anthropicKey) {
+    if (!geminiKey) {
       return NextResponse.json(baseResult);
     }
 
@@ -117,50 +83,86 @@ export async function POST(request: Request) {
 PII has already been redacted. Return STRICT JSON only with keys:
 {"intent": string, "action": "AUTO_RESOLVE"|"CLARIFY"|"HITL_APPROVAL"|"ESCALATE", "confidence": number (0-1), "reasoning": string, "draftReply": string}
 Policy:
-- Fraud, unauthorized charges, HIPAA/attorney/legal -> ESCALATE
+- True fraud, unauthorized charges, HIPAA/attorney/legal -> ESCALATE
+- If user explicitly says they are NOT reporting fraud, do NOT escalate for fraud
 - Refunds > $${body.refundCapUsd} -> HITL_APPROVAL
-- Missing identifiers/amount -> CLARIFY
+- Missing identifiers or refund amount -> CLARIFY
 - Verified self-service (ID card, claim with ID, refund <= $${body.refundCapUsd}, address update) -> AUTO_RESOLVE
-Ticket (sanitized):
+- Multi-intent or nuanced tickets -> give honest confidence (<0.84 if complex) and address every part in draftReply
+Channel: ${body.channel}
+Customer message (sanitized):
 ${baseResult.redaction.sanitizedText}`;
 
     const t0 = Date.now();
-    let liveOutput = null;
-    let mode: TriageResult["executionMode"] = "deterministic-demo";
-    let modelUsed = baseResult.modelUsed;
+    let liveOutput: LiveLlmResponse | null = null;
+    let mode: TriageResult["executionMode"] = "live-gemini";
+    let modelUsed = "";
+    let totalIn = 0;
+    let totalOut = 0;
+    let totalCost = 0;
 
-    if (body.routingStrategy === "frontier" && anthropicKey) {
-      liveOutput = await callClaudeLive(prompt, anthropicKey);
-      mode = "live-claude";
-      modelUsed = "Claude Sonnet (Live API)";
-    } else if (geminiKey) {
-      liveOutput = await callGeminiLive(prompt, geminiKey);
-      mode = "live-gemini";
-      modelUsed = "Gemini 2.5 Flash (Live API)";
-      if (
-        body.routingStrategy === "routed" &&
-        anthropicKey &&
-        liveOutput &&
-        liveOutput.confidence < body.autoResolveThreshold
-      ) {
-        const frontier = await callClaudeLive(prompt, anthropicKey);
-        if (frontier) {
-          liveOutput = frontier;
-          mode = "live-dual-routed";
-          modelUsed = "Routed: Gemini Flash -> Claude Sonnet (Live API)";
+    if (body.routingStrategy === "small") {
+      liveOutput =
+        (await callGeminiModel("gemini-2.5-flash-lite", prompt, geminiKey)) ??
+        (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+      if (liveOutput) {
+        modelUsed = `${liveOutput.modelId} (Live Basic API)`;
+        totalIn = liveOutput.inputTokens;
+        totalOut = liveOutput.outputTokens;
+        totalCost = computeGeminiCost(liveOutput.modelId, totalIn, totalOut);
+      }
+    } else if (body.routingStrategy === "frontier") {
+      liveOutput =
+        (await callGeminiModel("gemini-2.5-pro", prompt, geminiKey)) ??
+        (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+      if (liveOutput) {
+        modelUsed = `${liveOutput.modelId} (Live Frontier API)`;
+        totalIn = liveOutput.inputTokens;
+        totalOut = liveOutput.outputTokens;
+        totalCost = computeGeminiCost(liveOutput.modelId, totalIn, totalOut);
+      }
+    } else {
+      // Confidence-Routed Hybrid: Small model first -> escalate to Frontier only if uncertain/complex
+      const fast =
+        (await callGeminiModel("gemini-2.5-flash-lite", prompt, geminiKey)) ??
+        (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+      if (fast) {
+        totalIn += fast.inputTokens;
+        totalOut += fast.outputTokens;
+        totalCost += computeGeminiCost(fast.modelId, fast.inputTokens, fast.outputTokens);
+        liveOutput = fast;
+        modelUsed = `Routed Fast Path: ${fast.modelId}`;
+
+        const needsEscalation =
+          fast.confidence < body.autoResolveThreshold ||
+          fast.action === "ESCALATE" ||
+          fast.action === "HITL_APPROVAL";
+
+        if (needsEscalation) {
+          const frontier =
+            (await callGeminiModel("gemini-2.5-pro", prompt, geminiKey)) ??
+            (await callGeminiModel("gemini-2.5-flash", prompt, geminiKey));
+          if (frontier) {
+            totalIn += frontier.inputTokens;
+            totalOut += frontier.outputTokens;
+            totalCost += computeGeminiCost(
+              frontier.modelId,
+              frontier.inputTokens,
+              frontier.outputTokens
+            );
+            liveOutput = frontier;
+            mode = "live-dual-routed";
+            modelUsed = `Routed Escalated: ${fast.modelId} -> ${frontier.modelId}`;
+          }
         }
       }
-    } else if (anthropicKey) {
-      liveOutput = await callClaudeLive(prompt, anthropicKey);
-      mode = "live-claude";
-      modelUsed = "Claude Sonnet (Live API)";
     }
 
     if (!liveOutput) {
       return NextResponse.json(baseResult);
     }
 
-    // Re-enforce deterministic hard guardrails on top of live model output
+    // Re-enforce deterministic hard guardrails on top of live LLM output
     const enforcedAction: TriageAction =
       baseResult.policyFlags.some((f) => f.startsWith("MANDATORY_REGULATED"))
         ? "ESCALATE"
@@ -178,10 +180,8 @@ ${baseResult.redaction.sanitizedText}`;
       reasoning: liveOutput.reasoning,
       draftReply: liveOutput.draftReply,
       latencyMs: Date.now() - t0,
-      tokenUsage: {
-        input: liveOutput.inputTokens,
-        output: liveOutput.outputTokens,
-      },
+      tokenUsage: { input: totalIn, output: totalOut },
+      costUsd: Number(totalCost.toFixed(5)),
       hitlStatus: enforcedAction === "HITL_APPROVAL" ? "PENDING" : undefined,
     };
 
