@@ -66,7 +66,7 @@ export function runMockMcpTools(
     input: { memberToken: "tok_synth_8841", scope: "read_status_only" },
     output: {
       accountStatus: "ACTIVE",
-      tier: "AegisCare Plus",
+      tier: "Acme Plus",
       mfaVerified: true,
       openClaims: 1,
       lastChargeUsd: amountUsd ?? 42.0,

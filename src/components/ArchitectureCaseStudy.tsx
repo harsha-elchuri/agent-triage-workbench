@@ -99,7 +99,7 @@ export function ArchitectureCaseStudy() {
         <p>
           <strong className="text-slate-200">Builder Note:</strong> Created by Harsha Elchuri as an
           Applied AI PM / Forward Deployed AI Leader reference prototype using 100% synthetic data
-          for a fictional regulated enterprise (AegisCare Financial). Zero employer or client data is
+          for a fictional regulated enterprise (Acme Inc). Zero employer or client data is
           used anywhere in this repository.
         </p>
       </div>

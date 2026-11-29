@@ -12,7 +12,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { GOLDEN_TICKETS } from "@/data/goldenDataset";
-import type { RoutingStrategy, TriageResult } from "@/lib/types";
+import { evaluateTicketDeterministic } from "@/lib/triageEngine";
+import type { RoutingStrategy, TriageRequest, TriageResult } from "@/lib/types";
 
 interface Props {
   autoResolveThreshold: number;
@@ -61,25 +62,32 @@ export function LiveTriagePanel({
 
   async function runTriage() {
     setLoading(true);
+    const payload: TriageRequest = {
+      subject,
+      body,
+      channel,
+      amountUsd: amountUsd.trim() ? Number(amountUsd) : undefined,
+      routingStrategy: strategy,
+      autoResolveThreshold,
+      clarifyThreshold,
+      refundCapUsd,
+      useLiveApi: useLiveApi && hasLiveKey,
+    };
     try {
       const res = await fetch("/api/triage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subject,
-          body,
-          channel,
-          amountUsd: amountUsd.trim() ? Number(amountUsd) : undefined,
-          routingStrategy: strategy,
-          autoResolveThreshold,
-          clarifyThreshold,
-          refundCapUsd,
-          useLiveApi: useLiveApi && hasLiveKey,
-        }),
+        body: JSON.stringify(payload),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as TriageResult;
       setResult(data);
       onResultLogged(data);
+    } catch {
+      // Graceful local deterministic fallback if backend server is offline
+      const fallback = evaluateTicketDeterministic(payload);
+      setResult(fallback);
+      onResultLogged(fallback);
     } finally {
       setLoading(false);
     }
@@ -106,7 +114,7 @@ export function LiveTriagePanel({
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-100">
-              1. Synthetic Support Ticket (AegisCare Financial)
+              1. Synthetic Support Ticket (Acme Inc)
             </h2>
             <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-400">
               No real PHI

@@ -21,4 +21,4 @@ npm run dev       # http://localhost:3000
 npm run build     # Production build verification
 ```
 
-Deploy to Vercel (`$0` hobby tier) with zero additional infrastructure required. All data in this app is 100% synthetic for a fictional company (*AegisCare Financial*).
+Deploy to Vercel (`$0` hobby tier) with zero additional infrastructure required. All data in this app is 100% synthetic for a fictional company (*Acme Inc*).

@@ -113,7 +113,7 @@ export async function POST(request: Request) {
       return NextResponse.json(baseResult);
     }
 
-    const prompt = `You are a regulated fintech/healthcare support triage agent for AegisCare Financial.
+    const prompt = `You are a regulated fintech/healthcare support triage agent for Acme Inc.
 PII has already been redacted. Return STRICT JSON only with keys:
 {"intent": string, "action": "AUTO_RESOLVE"|"CLARIFY"|"HITL_APPROVAL"|"ESCALATE", "confidence": number (0-1), "reasoning": string, "draftReply": string}
 Policy:
