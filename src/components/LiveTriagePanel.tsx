@@ -145,12 +145,12 @@ const SCENARIO_TEMPLATES: ScenarioTemplate[] = [
       },
     },
   },
-  // Row 2: Model Routing Showcase (Haiku-Class vs Sonnet-Class — $0 Free Tier)
+  // Row 2: Model Routing Showcase (Tier-1 Fast vs Tier-2 Frontier — $0 Free Tier)
   {
     id: "basic-llm",
-    label: "Haiku-Class Path (Fast & Cheap)",
+    label: "Tier-1 Fast Path (Low Latency)",
     row: "routing",
-    badge: "Haiku-Class · $0",
+    badge: "Tier-1 Fast · $0",
     byChannel: {
       chat: {
         body: "Hey, my plastic member card cracked in half in my wallet — can you refresh my digital card and mail a replacement?",
@@ -166,9 +166,9 @@ const SCENARIO_TEMPLATES: ScenarioTemplate[] = [
   },
   {
     id: "frontier-llm",
-    label: "Sonnet-Class Path (Nuanced / Multi-Intent)",
+    label: "Tier-2 Frontier Path (Nuanced / Multi-Intent)",
     row: "routing",
-    badge: "Sonnet-Class · $0",
+    badge: "Tier-2 Frontier · $0",
     byChannel: {
       chat: {
         body: "I'm NOT reporting fraud — I recognize the $95 charge, I just moved to Austin and also need to check why my Nov 14 lab claim is still pending.",
@@ -353,9 +353,9 @@ export function LiveTriagePanel({
                 ))}
               </div>
 
-              {/* Row 2: Haiku-Class vs Sonnet-Class ($0 Free Tier) */}
+              {/* Row 2: Tier-1 Fast vs Tier-2 Frontier ($0 Free Tier) */}
               <label className="mb-1.5 mt-3 block text-xs font-semibold uppercase tracking-wider text-sky-300/90">
-                Model Routing Scenarios (Haiku-Class → Sonnet-Class · $0 Free Tier)
+                Model Routing Scenarios (Tier-1 Fast → Tier-2 Frontier · $0 Free Tier)
               </label>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {routingTemplates.map((t) => {
@@ -380,7 +380,7 @@ export function LiveTriagePanel({
                         ) : (
                           <Sparkles className="h-3.5 w-3.5 shrink-0 text-purple-400" />
                         )}
-                        {isBasic ? "Haiku-Class Path" : "Sonnet-Class Path"}
+                        {isBasic ? "Tier-1 Fast Path" : "Tier-2 Frontier Path"}
                       </span>
                       <span className="rounded bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-400">
                         {t.badge}
@@ -444,8 +444,8 @@ export function LiveTriagePanel({
                       {s === "routed"
                         ? "Routed (Best)"
                         : s === "small"
-                        ? "Haiku-Class Only"
-                        : "Sonnet-Class Only"}
+                        ? "Tier-1 Fast Only"
+                        : "Tier-2 Frontier Only"}
                     </button>
                   ))}
                 </div>

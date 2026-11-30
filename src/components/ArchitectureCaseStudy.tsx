@@ -1,12 +1,12 @@
 "use client";
 
-import { BookOpen, Film, Layers, Wrench } from "lucide-react";
+import { ArrowRight, BookOpen, Compass, Film, HelpCircle, Layers, Target, Wrench } from "lucide-react";
 
 const BUILD_SNAGS = [
   {
     snag: "Live Escalation Model 503 UNAVAILABLE Spike",
     whatHappened:
-      "During live end-to-end verification, the primary Layer-2 Sonnet-class model (gemini-3.5-flash) returned HTTP 503 due to high demand.",
+      "During live end-to-end verification, the primary Layer-2 Frontier-tier model (gemini-3.5-flash) returned HTTP 503 due to high demand.",
     workaround:
       "Added an automatic 3-tier failover chain (gemini-3.5-flash -> gemini-3.1-pro-preview -> gemini-3.5-flash-lite) that logs MODEL_FAILOVER directly in the trace so service never drops.",
     realWorldMatch:
@@ -26,24 +26,158 @@ const BUILD_SNAGS = [
     whatHappened:
       "Hardcoded model IDs returned HTTP 404 for newly provisioned Google AI Studio keys during live smoke testing.",
     workaround:
-      "Queried the live /models endpoint, migrated to gemini-3.5-flash-lite (Haiku-class) and gemini-3.5-flash (Sonnet-class), and decoupled routing tiers from static model assumptions.",
+      "Queried the live /models endpoint, migrated to gemini-3.5-flash-lite (Tier-1 Fast) and gemini-3.5-flash (Tier-2 Frontier), and decoupled routing tiers from static model assumptions.",
     realWorldMatch:
       "Mirrors delaying a telecom launch by 2 weeks (Astound) to upgrade off a soon-to-be-deprecated model rather than risking a forced post-launch migration.",
   },
   {
-    snag: "Channel-Blind UX & Uncapped Public API Exposure",
+    snag: "Channel-Blind UX, Public API Caps & Serverless Cold-Start State",
     whatHappened:
-      "v1 treated Voice, Chat, and Email identically (with a manual refund field) and lacked server-side spend caps for public recruiter traffic.",
+      "v1 treated Voice, Chat, and Email identically (with a manual refund field) and lacked server-side spend caps for public traffic; meanwhile, module-level in-memory counters reset across Vercel serverless cold starts.",
     workaround:
-      "Refactored to channel-first adaptive inputs with auto-extracted refund amounts, per-channel latency SLAs (Voice <= 1.2s), and a 50/day · 5/min · 1,500-char guardrail with automatic $0 Demo fallback.",
+      "Refactored to channel-first adaptive inputs with auto-extracted refund amounts, per-channel latency SLAs (Voice <= 1.2s), and a 50/day · 5/min · 3/IP/min · 1,500-char guardrail with automatic $0 Demo fallback (intentional $0 hobby circuit breaker; enterprise prod swaps the in-memory Map for a distributed Upstash Redis / Vercel KV sliding window).",
     realWorldMatch:
-      "Mirrors setting channel-specific experience contracts and cost-per-successful-outcome guardrails across voice IVR, web chat, and document intelligence (Florida Blue & Lumelight).",
+      "Mirrors setting channel-specific experience contracts, distributed gateway quotas, and cost-per-successful-outcome guardrails across voice IVR, web chat, and document intelligence (Florida Blue & Lumelight).",
   },
 ];
 
-export function ArchitectureCaseStudy() {
+const QUESTIONS_ANSWERED = [
+  {
+    question: "When should an AI agent auto-resolve vs. clarify vs. escalate to a human?",
+    where: "Live Triage (Stages A+B)",
+    detail:
+      "Tests confidence thresholds, multi-intent routing, and 1-click Human-in-the-Loop (HITL) approval for high-value refunds above $150.",
+  },
+  {
+    question: "How do we stop PII leaks and prompt injections before they hit an LLM or tool?",
+    where: "Live Triage + Governance & Audit (Stage E)",
+    detail:
+      "Demonstrates deterministic Layer-0 PII masking (SSN, cards, emails, member IDs), injection blocking that locks MCP tools, and an immutable audit log.",
+  },
+  {
+    question: "What happens to accuracy, Voice SLA (≤1.2s), and false auto-resolves if we tune thresholds?",
+    where: "30-Case Eval Harness (Stage C)",
+    detail:
+      "Lets you drag the auto-resolve confidence gate across 30 golden tickets (Chat, Voice, Email) and watch guardrail violations and calibration shift live.",
+  },
+  {
+    question: "Does a hybrid Decision-Model + Frontier stack actually beat Frontier-only or human support on ROI?",
+    where: "Unit Economics (Stage D)",
+    detail:
+      "Models All-In Cost per Successful Outcome (LLM + infra + escalated human review + overturn rework) per channel instead of vanity containment rates.",
+  },
+];
+
+interface ArchitectureCaseStudyProps {
+  onStartExploring?: () => void;
+}
+
+export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStudyProps) {
   return (
     <div className="space-y-6">
+      {/* Executive Context: What It Does, Scope & Questions Answered */}
+      <div className="rounded-xl border border-indigo-500/30 bg-gradient-to-br from-slate-900 via-slate-900/95 to-indigo-950/40 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-3xl">
+            <div className="flex items-center gap-2">
+              <Compass className="h-4 w-4 text-indigo-400" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+                Start Here · Executive Context
+              </span>
+            </div>
+            <h2 className="mt-1.5 text-base font-bold text-white">
+              What Agent Triage Workbench Does
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+              An interactive reference architecture showing how to ship a{" "}
+              <strong className="text-white">production-grade, regulated enterprise support agent</strong>{" "}
+              (banking / healthcare-style workflows) without stalling in Risk, Legal, or FinOps review.
+              It walks through all five pillars—deterministic guardrails, multi-model Decision Routing,
+              least-privilege MCP tools with HITL approvals, a 30-case golden eval harness, and all-in
+              unit economics.
+            </p>
+          </div>
+
+          {onStartExploring && (
+            <button
+              onClick={onStartExploring}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-400"
+            >
+              Launch Live Triage
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Scope */}
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3.5 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
+              <Target className="h-3.5 w-3.5" />
+              In Scope
+            </div>
+            <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-300">
+              <li>
+                Multi-channel support triage across <strong>Web Chat</strong>,{" "}
+                <strong>Voice STT</strong>, and <strong>Email</strong> for a fictional regulated
+                enterprise (<em>Acme Inc</em>).
+              </li>
+              <li>
+                Deterministic pre-LLM PII redaction, prompt-injection shield, and policy-gated refund
+                approvals.
+              </li>
+              <li>
+                Zero-spend deterministic Demo Mode out of the box (plus optional server-side Live
+                Gemini / Anthropic API mode).
+              </li>
+            </ul>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3.5 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-200">
+              <Target className="h-3.5 w-3.5 text-slate-400" />
+              Intentionally Out of Scope
+            </div>
+            <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-400">
+              <li>
+                Real customer PII/PHI or employer data—100% of accounts, policies, and tickets are
+                synthetic.
+              </li>
+              <li>
+                Live writes to external CRMs, payment processors, or core banking systems (MCP tools
+                are simulated with least-privilege contracts).
+              </li>
+              <li>
+                Multi-turn conversational memory—focused specifically on single-turn triage, routing,
+                evals, and economics.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        {/* Questions It's Built to Answer */}
+        <div className="mt-4">
+          <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+            <HelpCircle className="h-3.5 w-3.5 text-indigo-400" />
+            What Kind of Questions Is This Built For?
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {QUESTIONS_ANSWERED.map((item) => (
+              <div
+                key={item.question}
+                className="rounded-lg border border-slate-800/90 bg-slate-950/70 p-3 text-xs"
+              >
+                <div className="font-semibold text-white">&ldquo;{item.question}&rdquo;</div>
+                <p className="mt-1 text-slate-300">{item.detail}</p>
+                <div className="mt-1.5 text-[11px] font-medium text-indigo-300">
+                  → Explore in: {item.where}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
         <div className="mb-3 flex items-center gap-2">
           <Layers className="h-4 w-4 text-indigo-400" />
@@ -60,12 +194,12 @@ export function ArchitectureCaseStudy() {
    │  • Masks SSN, Card, Email, Phone, Member ID pre-LLM
    │  • Blocks prompt injections (locks all tools) · Enforces 50/day & 5/min Free-Tier cap
    ▼
-[Layer 1 · Decision Model Router — Traffic Cop]  (Haiku-class: gemini-3.5-flash-lite · $0 Free Tier)
+[Layer 1 · Decision Model Router — Traffic Cop]  (Tier-1 Fast: gemini-3.5-flash-lite · $0 Free Tier)
    │  • Outputs: { intent, complexity, calibratedConfidence, routeTo } (NO reply drafting)
    │  ├── HUMAN_ESCALATE ──▶ Bypasses generation (0 gen tokens) -> Fraud/Compliance queue
-   │  ├── FAST_SOLVER ─────▶ Layer 2 Haiku-Class Fast Path (gemini-3.5-flash-lite)
-   │  └── SONNET_ESCALATE ─▶ Layer 2 Sonnet-Class + Auto-Failover (3.5-flash -> 3.1-pro -> 3.5-flash-lite)
-   │                         (In paid enterprise prod, swaps seamlessly to Gemini Pro / Claude Opus)
+   │  ├── FAST_SOLVER ─────▶ Layer 2 Tier-1 Fast Path (gemini-3.5-flash-lite)
+   │  └── FRONTIER_LLM ────▶ Layer 2 Tier-2 Frontier + Auto-Failover (3.5-flash -> 3.1-pro -> 3.5-flash-lite)
+   │                         (Vendor-neutral tiers: plugs into Gemini Pro, Claude Sonnet/Opus, or GPT-5 in prod)
    ▼
 [Layer 2 · Least-Privilege MCP Tools + Post-LLM Policy Gate + Per-Channel Audit Log]
    └── AUTO_RESOLVE  |  CLARIFY  |  HITL_APPROVAL (Refund > $150)  |  ESCALATE`}

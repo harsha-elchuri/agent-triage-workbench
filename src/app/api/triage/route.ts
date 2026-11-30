@@ -8,7 +8,8 @@ import type {
   TriageResult,
 } from "@/lib/types";
 
-// Free-Tier Spend & Abuse Guardrails (in-memory server counters)
+// Free-Tier Spend & Abuse Guardrails (in-memory per-instance circuit breaker for $0 hobby tier;
+// note: resets on serverless cold starts — replace with Upstash Redis / Vercel KV sliding window in prod)
 const DAILY_LIVE_LIMIT = 50;
 const PER_MINUTE_LIMIT = 5;
 const PER_IP_MINUTE_LIMIT = 3;
@@ -295,10 +296,10 @@ ${baseResult.redaction.sanitizedText}`;
     const merged: TriageResult = {
       ...baseResult,
       executionMode: routeTo === "FRONTIER_LLM" ? "live-dual-routed" : "live-gemini",
-      modelUsed: `Haiku-Class Router (${decisionModelId}) -> ${
+      modelUsed: `Tier-1 Fast Router (${decisionModelId}) -> ${
         routeTo === "FRONTIER_LLM"
-          ? `Sonnet-Class Escalation (${usedSolverId})`
-          : `Haiku-Class Fast Solver (${usedSolverId})`
+          ? `Tier-2 Frontier Escalation (${usedSolverId})`
+          : `Tier-1 Fast Solver (${usedSolverId})`
       }`,
       intent: decisionTrace.intent,
       action: enforcedAction,

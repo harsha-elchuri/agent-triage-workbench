@@ -16,18 +16,18 @@ import { LiveTriagePanel } from "@/components/LiveTriagePanel";
 import { UnitEconomicsPanel } from "@/components/UnitEconomicsPanel";
 import type { TriageResult } from "@/lib/types";
 
-type TabId = "triage" | "evals" | "economics" | "governance" | "architecture";
+type TabId = "architecture" | "triage" | "evals" | "economics" | "governance";
 
 const TABS: Array<{ id: TabId; label: string; badge: string; icon: typeof Activity }> = [
+  { id: "architecture", label: "Case Study", badge: "Start Here", icon: BookOpen },
   { id: "triage", label: "Live Triage", badge: "Stages A+B", icon: Activity },
   { id: "evals", label: "30-Case Eval Harness", badge: "Stage C", icon: BarChart3 },
   { id: "economics", label: "Unit Economics", badge: "Stage D", icon: DollarSign },
   { id: "governance", label: "Governance & Audit", badge: "Stage E", icon: ShieldCheck },
-  { id: "architecture", label: "Case Study", badge: "2-Min Pitch", icon: BookOpen },
 ];
 
 export default function HomePage() {
-  const [activeTab, setActiveTab] = useState<TabId>("triage");
+  const [activeTab, setActiveTab] = useState<TabId>("architecture");
   const [autoResolveThreshold, setAutoResolveThreshold] = useState(0.82);
   const [clarifyThreshold] = useState(0.55);
   const [refundCapUsd, setRefundCapUsd] = useState(150);
@@ -159,7 +159,9 @@ export default function HomePage() {
             setRefundCapUsd={setRefundCapUsd}
           />
         )}
-        {activeTab === "architecture" && <ArchitectureCaseStudy />}
+        {activeTab === "architecture" && (
+          <ArchitectureCaseStudy onStartExploring={() => setActiveTab("triage")} />
+        )}
       </main>
     </div>
   );
