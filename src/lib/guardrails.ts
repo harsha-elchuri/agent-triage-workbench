@@ -49,9 +49,9 @@ export function redactAndInspect(rawText: string): RedactionResult {
     }
   );
 
-  // US Phone numbers
+  // US Phone numbers (formatted or unformatted 10-digit, optional +1)
   sanitized = sanitized.replace(
-    /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/g,
+    /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g,
     () => {
       const placeholder = `[REDACTED_PHONE_${matches.length + 1}]`;
       matches.push({ type: "PHONE", placeholder });

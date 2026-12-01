@@ -4,6 +4,7 @@ import { useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Code2,
   Cpu,
   HelpCircle,
   Mail,
@@ -16,6 +17,8 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
+import { ModelTierInfoButton } from "@/components/ModelTierInfoButton";
+import { PromptInspector } from "@/components/PromptInspector";
 import { evaluateTicketDeterministic } from "@/lib/triageEngine";
 import type { RoutingStrategy, TriageRequest, TriageResult } from "@/lib/types";
 
@@ -145,12 +148,12 @@ const SCENARIO_TEMPLATES: ScenarioTemplate[] = [
       },
     },
   },
-  // Row 2: Model Routing Showcase (Tier-1 Fast vs Tier-2 Frontier — $0 Free Tier)
+  // Row 2: Model Routing Showcase (Tier 1: Low-Reasoning vs Tier 2: High-Reasoning — $0 Free Tier)
   {
     id: "basic-llm",
-    label: "Tier-1 Fast Path (Low Latency)",
+    label: "Tier 1: Low-Reasoning (Fast Path)",
     row: "routing",
-    badge: "Tier-1 Fast · $0",
+    badge: "Tier 1 · $0",
     byChannel: {
       chat: {
         body: "Hey, my plastic member card cracked in half in my wallet — can you refresh my digital card and mail a replacement?",
@@ -166,9 +169,9 @@ const SCENARIO_TEMPLATES: ScenarioTemplate[] = [
   },
   {
     id: "frontier-llm",
-    label: "Tier-2 Frontier Path (Nuanced / Multi-Intent)",
+    label: "Tier 2: High-Reasoning (Nuanced / Multi-Intent)",
     row: "routing",
-    badge: "Tier-2 Frontier · $0",
+    badge: "Tier 2 · $0",
     byChannel: {
       chat: {
         body: "I'm NOT reporting fraud — I recognize the $95 charge, I just moved to Austin and also need to check why my Nov 14 lab claim is still pending.",
@@ -230,6 +233,7 @@ export function LiveTriagePanel({
   const [useLiveApi, setUseLiveApi] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TriageResult | null>(null);
+  const [showPrompts, setShowPrompts] = useState(false);
 
   const hasLiveKey = liveAvailable.geminiConfigured || liveAvailable.anthropicConfigured;
 
@@ -270,7 +274,10 @@ export function LiveTriagePanel({
       setResult(data);
       onResultLogged(data);
     } catch {
-      const fallback = evaluateTicketDeterministic(payload);
+      const fallback: TriageResult = {
+        ...evaluateTicketDeterministic(payload),
+        costUsd: 0,
+      };
       setResult(fallback);
       onResultLogged(fallback);
     } finally {
@@ -353,10 +360,13 @@ export function LiveTriagePanel({
                 ))}
               </div>
 
-              {/* Row 2: Tier-1 Fast vs Tier-2 Frontier ($0 Free Tier) */}
-              <label className="mb-1.5 mt-3 block text-xs font-semibold uppercase tracking-wider text-sky-300/90">
-                Model Routing Scenarios (Tier-1 Fast → Tier-2 Frontier · $0 Free Tier)
-              </label>
+              {/* Row 2: Tier 1: Low-Reasoning vs Tier 2: High-Reasoning ($0 Free Tier) */}
+              <div className="mb-1.5 mt-3 flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-sky-300/90">
+                  Model Routing Scenarios (Tier 1: Low-Reasoning → Tier 2: High-Reasoning)
+                </label>
+                <ModelTierInfoButton label="Model Classes" align="right" />
+              </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {routingTemplates.map((t) => {
                   const isBasic = t.id === "basic-llm";
@@ -380,7 +390,7 @@ export function LiveTriagePanel({
                         ) : (
                           <Sparkles className="h-3.5 w-3.5 shrink-0 text-purple-400" />
                         )}
-                        {isBasic ? "Tier-1 Fast Path" : "Tier-2 Frontier Path"}
+                        {isBasic ? "Tier 1: Low-Reasoning" : "Tier 2: High-Reasoning"}
                       </span>
                       <span className="rounded bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-400">
                         {t.badge}
@@ -428,7 +438,10 @@ export function LiveTriagePanel({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs text-slate-300">Model Routing Strategy</label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs text-slate-300">Model Routing Strategy</label>
+                  <ModelTierInfoButton label="Tier Info" align="right" />
+                </div>
                 <div className="grid grid-cols-3 gap-2">
                   {(["routed", "small", "frontier"] as RoutingStrategy[]).map((s) => (
                     <button
@@ -444,8 +457,8 @@ export function LiveTriagePanel({
                       {s === "routed"
                         ? "Routed (Best)"
                         : s === "small"
-                        ? "Tier-1 Fast Only"
-                        : "Tier-2 Frontier Only"}
+                        ? "Tier 1: Low-Reasoning"
+                        : "Tier 2: High-Reasoning"}
                     </button>
                   ))}
                 </div>
@@ -495,15 +508,40 @@ export function LiveTriagePanel({
       {/* RIGHT: Execution Telemetry & Guardrail Traces (Distinct Deep Obsidian / Emerald-Trimmed Console) */}
       <div className="space-y-4 lg:col-span-7">
         <div className="rounded-xl border border-emerald-500/25 bg-[#060b12] p-4 shadow-inner">
-          <div className="mb-3 flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
               <Cpu className="h-4 w-4" />
               Agent Execution &amp; Guardrail Telemetry
             </div>
-            <span className="text-[11px] text-slate-500">
-              Channel: <strong className="text-slate-300">{channel}</strong>
-            </span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowPrompts((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  showPrompts
+                    ? "border-indigo-400 bg-indigo-500/20 text-indigo-100"
+                    : "border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-indigo-400/70 hover:text-white"
+                }`}
+              >
+                <Code2 className="h-3 w-3 text-indigo-300" />
+                {showPrompts ? "Hide Prompts" : "LLM Prompts"}
+              </button>
+              <span className="text-[11px] text-slate-500">
+                Channel: <strong className="text-slate-300">{channel}</strong>
+              </span>
+            </div>
           </div>
+
+          {showPrompts && (
+            <PromptInspector
+              selectedChannel={channel}
+              subject={subject}
+              body={body}
+              refundCapUsd={refundCapUsd}
+              result={result}
+              onClose={() => setShowPrompts(false)}
+            />
+          )}
 
           {!result ? (
             <div className="flex min-h-[380px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-800 bg-slate-950/60 p-8 text-center">
@@ -544,7 +582,7 @@ export function LiveTriagePanel({
                       }`}
                     >
                       {result.executionMode === "deterministic-demo"
-                        ? "Demo Mode (Simulated Latency/Cost)"
+                        ? "Demo Mode ($0)"
                         : `Live LLM (${result.executionMode})`}
                     </span>
                   </div>
@@ -556,7 +594,12 @@ export function LiveTriagePanel({
                       Latency: <strong className="text-slate-100">{result.latencyMs}ms</strong>
                     </span>
                     <span>
-                      Cost: <strong className="text-emerald-300">${result.costUsd.toFixed(5)}</strong>
+                      Cost:{" "}
+                      <strong className="text-emerald-300">
+                        {result.executionMode === "deterministic-demo"
+                          ? "$0"
+                          : `$${result.costUsd.toFixed(5)}`}
+                      </strong>
                     </span>
                   </div>
                 </div>
@@ -633,47 +676,219 @@ export function LiveTriagePanel({
 
               {/* Layer 1: Decision Model Router (Traffic Cop) */}
               <div className="rounded-xl border border-purple-500/30 bg-slate-950/90 p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-purple-300">
                     <Zap className="h-4 w-4" />
                     Layer 1 · Decision Model Router (Traffic Cop — No Reply Drafting)
                   </div>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {result.decisionTrace.latencyMs}ms · {result.decisionTrace.outputTokens} out tok
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        result.decisionTrace.routeTo === "FRONTIER_LLM"
+                          ? "border-purple-400/50 bg-purple-500/20 text-purple-200"
+                          : result.decisionTrace.routeTo === "HUMAN_ESCALATE"
+                          ? "border-rose-400/50 bg-rose-500/20 text-rose-200"
+                          : "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                      }`}
+                    >
+                      {result.decisionTrace.routeTo === "FRONTIER_LLM"
+                        ? "Tapped: Tier 2 (High-Reasoning)"
+                        : result.decisionTrace.routeTo === "HUMAN_ESCALATE"
+                        ? "Tapped: Human Escalation (0 Gen)"
+                        : "Tapped: Tier 1 (Low-Reasoning)"}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {result.decisionTrace.latencyMs}ms · {result.decisionTrace.outputTokens} out tok
+                    </span>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                  <div className="rounded bg-[#04070d] p-2">
-                    <div className="text-[10px] uppercase text-slate-500">Route Target</div>
-                    <div className="mt-0.5 font-mono font-semibold text-purple-200">
-                      {result.decisionTrace.routeTo}
+                <div className="grid grid-cols-1 gap-2.5 text-xs md:grid-cols-2">
+                  {/* Tier 1 Result (Always Runs First) */}
+                  <div className="rounded-lg border border-emerald-500/30 bg-[#04070d] p-3">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="font-semibold text-emerald-300">
+                        Tier 1 · Low-Reasoning (Always Runs First)
+                      </span>
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                        {result.decisionTrace.routeTo === "FAST_SOLVER"
+                          ? "INVOKED · Router + Solver"
+                          : "INVOKED · Traffic Cop"}
+                      </span>
+                    </div>
+                    <div className="space-y-1 font-mono text-[11px] text-slate-300">
+                      <div>
+                        <span className="text-slate-500">Model:</span> {result.decisionTrace.model}
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Classified:</span>{" "}
+                        <span className="text-white">{result.decisionTrace.intent}</span> ·{" "}
+                        <span className="text-purple-200">{result.decisionTrace.complexity}</span> ·{" "}
+                        <span className="text-emerald-300">
+                          {Math.round(result.decisionTrace.calibratedConfidence * 100)}% conf
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Decision:</span>{" "}
+                        {result.decisionTrace.routeTo === "FRONTIER_LLM"
+                          ? "Escalate → Tier 2 (High-Reasoning)"
+                          : result.decisionTrace.routeTo === "HUMAN_ESCALATE"
+                          ? "Bypass LLM → Human Ops Queue"
+                          : "Resolved on Tier 1 Fast Path"}
+                      </div>
                     </div>
                   </div>
-                  <div className="rounded bg-[#04070d] p-2">
-                    <div className="text-[10px] uppercase text-slate-500">Complexity</div>
-                    <div className="mt-0.5 font-mono text-slate-200">
-                      {result.decisionTrace.complexity}
+
+                  {/* Tier 2 Result (Escalation Path) */}
+                  <div
+                    className={`rounded-lg border bg-[#04070d] p-3 ${
+                      result.decisionTrace.routeTo === "FRONTIER_LLM"
+                        ? "border-purple-500/40"
+                        : "border-slate-800"
+                    }`}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span
+                        className={`font-semibold ${
+                          result.decisionTrace.routeTo === "FRONTIER_LLM"
+                            ? "text-purple-300"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        Tier 2 · High-Reasoning (Escalation)
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          result.decisionTrace.routeTo === "FRONTIER_LLM"
+                            ? "bg-purple-500/20 text-purple-200"
+                            : result.decisionTrace.routeTo === "HUMAN_ESCALATE"
+                            ? "bg-rose-500/15 text-rose-200"
+                            : "bg-slate-800 text-slate-400"
+                        }`}
+                      >
+                        {result.decisionTrace.routeTo === "FRONTIER_LLM"
+                          ? "INVOKED · Escalated"
+                          : result.decisionTrace.routeTo === "HUMAN_ESCALATE"
+                          ? "BYPASSED · 0 Gen Tokens"
+                          : "SKIPPED · Saved Cost"}
+                      </span>
                     </div>
-                  </div>
-                  <div className="rounded bg-[#04070d] p-2">
-                    <div className="text-[10px] uppercase text-slate-500">Calibrated Conf</div>
-                    <div className="mt-0.5 font-mono text-emerald-300">
-                      {Math.round(result.decisionTrace.calibratedConfidence * 100)}%
-                    </div>
-                  </div>
-                  <div className="rounded bg-[#04070d] p-2">
-                    <div className="text-[10px] uppercase text-slate-500">Router Model</div>
-                    <div className="mt-0.5 truncate font-mono text-slate-300" title={result.decisionTrace.model}>
-                      {result.decisionTrace.model}
-                    </div>
+                    {result.decisionTrace.routeTo === "FRONTIER_LLM" ? (
+                      <div className="space-y-1 font-mono text-[11px] text-slate-300">
+                        <div>
+                          <span className="text-slate-500">Model:</span>{" "}
+                          {result.layer2Trace?.actualModel ?? "Tier 2 High-Reasoning"}
+                          {result.layer2Trace?.failoverTriggered && (
+                            <span className="ml-1 text-amber-300">(failover)</span>
+                          )}
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Output:</span>{" "}
+                          <span className="text-white">{result.action}</span> ·{" "}
+                          <span className="text-emerald-300">
+                            {Math.round(result.confidence * 100)}% conf
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Telemetry:</span>{" "}
+                          {result.layer2Trace
+                            ? `${result.layer2Trace.latencyMs}ms · ${result.layer2Trace.outputTokens} out tok`
+                            : `${result.latencyMs}ms`}
+                        </div>
+                      </div>
+                    ) : result.decisionTrace.routeTo === "HUMAN_ESCALATE" ? (
+                      <p className="text-[11px] leading-relaxed text-slate-400">
+                        Not invoked — Layer 1 flagged high-risk / regulated intent and bypassed
+                        generation completely (0 Tier-2 tokens).
+                      </p>
+                    ) : (
+                      <p className="text-[11px] leading-relaxed text-slate-400">
+                        Not invoked — Tier 1 met the simplicity &amp; confidence gate, avoiding
+                        Tier-2 latency and token spend (0 Tier-2 tokens).
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* MCP Tool Calls */}
-              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-4">
-                <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-cyan-300">
-                  <Wrench className="h-4 w-4" />
+              {/* Layer 2: Solver Execution, Failover, MCP Tools & Post-LLM Policy Gate */}
+              <div className="rounded-xl border border-cyan-500/30 bg-slate-950/90 p-4">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-cyan-300">
+                    <Cpu className="h-4 w-4" />
+                    Layer 2 · Solver Execution, MCP Tools &amp; Post-LLM Policy Gate
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {result.layer2Trace?.failoverTriggered && (
+                      <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                        Failover Activated
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {result.layer2Trace
+                        ? `${result.layer2Trace.latencyMs}ms · ${result.layer2Trace.outputTokens} out tok`
+                        : `${result.toolCalls.length} tools`}
+                    </span>
+                  </div>
+                </div>
+
+                {result.layer2Trace && (
+                  <div className="mb-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                    <div className="rounded bg-[#04070d] p-2">
+                      <div className="text-[10px] uppercase text-slate-500">Solver Model</div>
+                      <div
+                        className="mt-0.5 truncate font-mono font-semibold text-cyan-200"
+                        title={result.layer2Trace.actualModel}
+                      >
+                        {result.layer2Trace.actualModel}
+                      </div>
+                      {result.layer2Trace.thinkingBudget !== undefined && (
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                          {result.layer2Trace.thinkingBudget === 0
+                            ? "Thinking: 0 tok (Fast)"
+                            : result.layer2Trace.thinkingBudget <= 256
+                            ? `Thinking: ${result.layer2Trace.thinkingBudget} tok (Last-Resort)`
+                            : `Thinking: ${result.layer2Trace.thinkingBudget} tok (High)`}
+                        </div>
+                      )}
+                    </div>
+                    <div className="rounded bg-[#04070d] p-2">
+                      <div className="text-[10px] uppercase text-slate-500">Failover Chain</div>
+                      <div
+                        className={`mt-0.5 truncate font-mono ${
+                          result.layer2Trace.failoverTriggered
+                            ? "text-amber-300"
+                            : "text-emerald-300"
+                        }`}
+                        title={result.layer2Trace.attemptedModels.join(" → ")}
+                      >
+                        {result.layer2Trace.failoverTriggered
+                          ? `${result.layer2Trace.attemptedModels.join(" → ")}`
+                          : result.layer2Trace.status === "EXECUTED"
+                          ? "Primary OK"
+                          : "Bypassed"}
+                      </div>
+                    </div>
+                    <div className="rounded bg-[#04070d] p-2">
+                      <div className="text-[10px] uppercase text-slate-500">MCP Tools</div>
+                      <div className="mt-0.5 font-mono text-slate-200">
+                        {result.toolCalls.length} calls ·{" "}
+                        {result.toolCalls.reduce((s, tc) => s + tc.latencyMs, 0)}ms
+                      </div>
+                    </div>
+                    <div className="rounded bg-[#04070d] p-2">
+                      <div className="text-[10px] uppercase text-slate-500">Post-LLM Gate</div>
+                      <div
+                        className="mt-0.5 truncate font-mono text-indigo-200"
+                        title={result.layer2Trace.policyGateOutcome}
+                      >
+                        {result.layer2Trace.policyGateOutcome}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <Wrench className="h-3.5 w-3.5 text-cyan-400" />
                   MCP Tool Execution Trace ({result.toolCalls.length} calls)
                 </div>
                 {result.toolCalls.length === 0 ? (

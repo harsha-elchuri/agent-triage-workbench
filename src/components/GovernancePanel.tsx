@@ -1,15 +1,37 @@
 "use client";
 
-import { FileCheck2, Shield } from "lucide-react";
-import type { TriageResult } from "@/lib/types";
+import { Fragment, useMemo, useState } from "react";
+import { ArrowRight, ChevronDown, ChevronRight, Code2, FileCheck2, Shield } from "lucide-react";
+import {
+  HistoryScopeFilter,
+  sliceAuditRuns,
+} from "@/components/HistoryScopeFilter";
+import type { HistoryScope, TriageResult } from "@/lib/types";
 
 interface Props {
   auditLog: TriageResult[];
   refundCapUsd: number;
   setRefundCapUsd: (v: number) => void;
+  historyScope: HistoryScope;
+  setHistoryScope: (s: HistoryScope) => void;
+  onGoToTriage: () => void;
 }
 
-export function GovernancePanel({ auditLog, refundCapUsd, setRefundCapUsd }: Props) {
+export function GovernancePanel({
+  auditLog,
+  refundCapUsd,
+  setRefundCapUsd,
+  historyScope,
+  setHistoryScope,
+  onGoToTriage,
+}: Props) {
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+
+  const visibleAuditLog = useMemo(
+    () => sliceAuditRuns(auditLog, historyScope),
+    [auditLog, historyScope]
+  );
+
   return (
     <div className="space-y-6">
       {/* Live Policy Controls */}
@@ -40,18 +62,48 @@ export function GovernancePanel({ auditLog, refundCapUsd, setRefundCapUsd }: Pro
 
       {/* Immutable Audit Trail */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        <h3 className="mb-3 text-sm font-semibold text-slate-100">
-          Live Decision Audit Trail ({auditLog.length} recorded runs)
-        </h3>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100">
+              Live Decision Audit Trail{" "}
+              <span className="font-normal text-slate-400">
+                (showing {visibleAuditLog.length} of {auditLog.length}{" "}
+                {auditLog.length === 1 ? "run" : "runs"})
+              </span>
+            </h3>
+            {visibleAuditLog.length > 0 && (
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Click any row to inspect the exact Layer 1 &amp; Layer 2 prompts sent for that channel.
+              </p>
+            )}
+          </div>
+          <HistoryScopeFilter
+            scope={historyScope}
+            onChange={setHistoryScope}
+            totalRuns={auditLog.length}
+            includeGolden={false}
+          />
+        </div>
+
         {auditLog.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            Run any ticket on the Live Triage tab to populate the immutable decision &amp; HITL audit log.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-800 bg-slate-950/60 px-4 py-4">
+            <p className="text-xs text-slate-400">
+              Run any ticket on the Live Triage tab to populate the immutable decision &amp; HITL audit log.
+            </p>
+            <button
+              type="button"
+              onClick={onGoToTriage}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500"
+            >
+              Go to Live Triage <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-800 text-slate-400">
                 <tr>
+                  <th className="w-6 pb-2" />
                   <th className="pb-2 pr-3">Time</th>
                   <th className="pb-2 pr-3">Channel</th>
                   <th className="pb-2 pr-3">Ticket</th>
@@ -63,24 +115,79 @@ export function GovernancePanel({ auditLog, refundCapUsd, setRefundCapUsd }: Pro
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {auditLog.map((r) => (
-                  <tr key={r.runId}>
-                    <td className="py-2 pr-3 font-mono text-slate-400">
-                      {r.timestamp.slice(11, 19)}
-                    </td>
-                    <td className="py-2 pr-3 font-mono text-cyan-300">
-                      {r.channel === "voice_transcript" ? "voice" : r.channel}
-                    </td>
-                    <td className="py-2 pr-3 font-mono text-slate-200">{r.ticketId}</td>
-                    <td className="py-2 pr-3 font-mono font-semibold text-indigo-300">{r.action}</td>
-                    <td className="py-2 pr-3 text-amber-300">{r.hitlStatus ?? "—"}</td>
-                    <td className="py-2 pr-3">{r.redaction.matches.length}</td>
-                    <td className="py-2 pr-3 text-slate-300">{r.modelUsed}</td>
-                    <td className="py-2 text-slate-400">
-                      {r.policyFlags.length ? r.policyFlags.join("; ") : "Clean"}
-                    </td>
-                  </tr>
-                ))}
+                {visibleAuditLog.map((r) => {
+                  const isExpanded = expandedRunId === r.runId;
+                  return (
+                    <Fragment key={r.runId}>
+                      <tr
+                        onClick={() => setExpandedRunId(isExpanded ? null : r.runId)}
+                        className="cursor-pointer transition hover:bg-slate-800/40"
+                      >
+                        <td className="py-2 pr-1 text-slate-500">
+                          {isExpanded ? (
+                            <ChevronDown className="h-3.5 w-3.5 text-indigo-300" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-slate-400">
+                          {r.timestamp.slice(11, 19)}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-cyan-300">
+                          {r.channel === "voice_transcript" ? "voice" : r.channel}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-slate-200">{r.ticketId}</td>
+                        <td className="py-2 pr-3 font-mono font-semibold text-indigo-300">
+                          {r.action}
+                        </td>
+                        <td className="py-2 pr-3 text-amber-300">{r.hitlStatus ?? "—"}</td>
+                        <td className="py-2 pr-3">{r.redaction.matches.length}</td>
+                        <td className="py-2 pr-3 text-slate-300">{r.modelUsed}</td>
+                        <td className="py-2 text-slate-400">
+                          {r.policyFlags.length ? r.policyFlags.join("; ") : "Clean"}
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="bg-slate-950/90">
+                          <td colSpan={9} className="p-3">
+                            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                              <div className="rounded-lg border border-slate-800 bg-[#04070d] p-2.5">
+                                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-purple-300">
+                                  <Code2 className="h-3.5 w-3.5" />
+                                  Layer 1 · Decision Router Prompt ({r.channel})
+                                </div>
+                                {r.decisionTrace.prompt ? (
+                                  <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-300">
+                                    {r.decisionTrace.prompt}
+                                  </pre>
+                                ) : (
+                                  <p className="text-[11px] text-slate-500">
+                                    Blocked at Layer 0 — never sent to LLM.
+                                  </p>
+                                )}
+                              </div>
+                              <div className="rounded-lg border border-slate-800 bg-[#04070d] p-2.5">
+                                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
+                                  <Code2 className="h-3.5 w-3.5" />
+                                  Layer 2 · Solver Agent Prompt ({r.channel})
+                                </div>
+                                {r.layer2Trace?.prompt ? (
+                                  <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-slate-300">
+                                    {r.layer2Trace.prompt}
+                                  </pre>
+                                ) : (
+                                  <p className="text-[11px] text-slate-500">
+                                    Bypassed (0 generation tokens spent).
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>

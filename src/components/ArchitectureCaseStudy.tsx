@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowRight, BookOpen, Compass, Film, HelpCircle, Layers, Target, Wrench } from "lucide-react";
+import { ModelTierInfoButton } from "@/components/ModelTierInfoButton";
 
 const BUILD_SNAGS = [
   {
@@ -179,11 +180,14 @@ export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStud
       </div>
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <Layers className="h-4 w-4 text-indigo-400" />
-          <h2 className="text-sm font-semibold text-slate-100">
-            System Architecture &amp; Design Trade-Offs (3-Layer Production Pattern)
-          </h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-indigo-400" />
+            <h2 className="text-sm font-semibold text-slate-100">
+              System Architecture &amp; Design Trade-Offs (3-Layer Production Pattern)
+            </h2>
+          </div>
+          <ModelTierInfoButton label="Model Tiers (Claude · GPT · Google)" align="right" />
         </div>
 
         <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-indigo-200">
@@ -194,12 +198,11 @@ export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStud
    │  • Masks SSN, Card, Email, Phone, Member ID pre-LLM
    │  • Blocks prompt injections (locks all tools) · Enforces 50/day & 5/min Free-Tier cap
    ▼
-[Layer 1 · Decision Model Router — Traffic Cop]  (Tier-1 Fast: gemini-3.5-flash-lite · $0 Free Tier)
+[Layer 1 · Decision Model Router — Traffic Cop]  (Tier 1: Low-Reasoning · $0 Free Tier)
    │  • Outputs: { intent, complexity, calibratedConfidence, routeTo } (NO reply drafting)
    │  ├── HUMAN_ESCALATE ──▶ Bypasses generation (0 gen tokens) -> Fraud/Compliance queue
-   │  ├── FAST_SOLVER ─────▶ Layer 2 Tier-1 Fast Path (gemini-3.5-flash-lite)
-   │  └── FRONTIER_LLM ────▶ Layer 2 Tier-2 Frontier + Auto-Failover (3.5-flash -> 3.1-pro -> 3.5-flash-lite)
-   │                         (Vendor-neutral tiers: plugs into Gemini Pro, Claude Sonnet/Opus, or GPT-5 in prod)
+   │  ├── FAST_SOLVER ─────▶ Layer 2 Tier 1: Low-Reasoning (Haiku / GPT-mini / Flash-Lite)
+   │  └── FRONTIER_LLM ────▶ Layer 2 Tier 2: High-Reasoning + Auto-Failover (Sonnet / GPT-5 / Flash-Pro)
    ▼
 [Layer 2 · Least-Privilege MCP Tools + Post-LLM Policy Gate + Per-Channel Audit Log]
    └── AUTO_RESOLVE  |  CLARIFY  |  HITL_APPROVAL (Refund > $150)  |  ESCALATE`}

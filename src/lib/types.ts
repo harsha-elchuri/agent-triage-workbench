@@ -1,5 +1,8 @@
 export type ChannelType = "chat" | "voice_transcript" | "email";
 
+export type HistoryScope = "golden" | "last_1" | "last_3" | "full_history";
+export type AuditHistoryScope = "last_1" | "last_3" | "full_history";
+
 export type TriageAction =
   | "AUTO_RESOLVE"
   | "CLARIFY"
@@ -24,6 +27,22 @@ export interface DecisionModelTrace {
   routeTo: DecisionRouteTarget;
   latencyMs: number;
   outputTokens: number;
+  prompt?: string;
+}
+
+export interface Layer2Trace {
+  status: "EXECUTED" | "BYPASSED_HUMAN_ESCALATE" | "BLOCKED_INJECTION";
+  tier: "Tier 1 (Low-Reasoning)" | "Tier 2 (High-Reasoning)" | "None (Bypassed)";
+  primaryModel: string;
+  actualModel: string;
+  thinkingBudget?: number;
+  failoverTriggered: boolean;
+  attemptedModels: string[];
+  latencyMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  policyGateOutcome: string;
+  prompt?: string;
 }
 
 export interface PiiMatch {
@@ -67,6 +86,10 @@ export interface TriageResult {
   timestamp: string;
   ticketId: string;
   channel: ChannelType;
+  subject?: string;
+  body?: string;
+  amountUsd?: number;
+  routingStrategy?: RoutingStrategy;
   executionMode: "deterministic-demo" | "live-gemini" | "live-claude" | "live-dual-routed";
   intent: string;
   action: TriageAction;
@@ -78,6 +101,7 @@ export interface TriageResult {
   costUsd: number;
   redaction: RedactionResult;
   decisionTrace: DecisionModelTrace;
+  layer2Trace?: Layer2Trace;
   toolCalls: ToolCallTrace[];
   policyFlags: string[];
   reasoning: string;

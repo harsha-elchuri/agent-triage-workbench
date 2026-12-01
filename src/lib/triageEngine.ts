@@ -1,4 +1,5 @@
 import { redactAndInspect } from "./guardrails";
+import { buildDecisionPrompt, buildSolverPrompt } from "./prompts";
 import { runMockMcpTools } from "./tools";
 import type {
   CalibrationBucket,
@@ -270,7 +271,7 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
     (inTokens / 1000) * PRICING.smallPer1kIn + (outTokens / 1000) * PRICING.smallPer1kOut;
 
   if (req.routingStrategy === "frontier") {
-    modelUsed = "Claude Sonnet / Frontier";
+    modelUsed = "Tier 2: High-Reasoning";
     modelTier = "claude-frontier";
     inTokens = 620;
     outTokens = 210;
@@ -282,7 +283,7 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
       !redaction.injectionDetected &&
       (action === "ESCALATE" || action === "HITL_APPROVAL" || confidence < 0.85);
     if (needsFrontier) {
-      modelUsed = "Routed: Gemini Decision -> Claude Frontier";
+      modelUsed = "Routed: Tier 1 (Decision) -> Tier 2 (High-Reasoning)";
       modelTier = "routed-escalated-frontier";
       inTokens = 980;
       outTokens = 240;
@@ -293,7 +294,7 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
         (560 / 1000) * PRICING.frontierPer1kIn +
         (160 / 1000) * PRICING.frontierPer1kOut;
     } else {
-      modelUsed = "Routed: Gemini Decision (Fast Path)";
+      modelUsed = "Routed: Tier 1 (Low-Reasoning Fast Path)";
       modelTier = "routed-small-only";
       inTokens = 460;
       outTokens = 135;
@@ -325,11 +326,50 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
       ? "FRONTIER_LLM"
       : "FAST_SOLVER";
 
+  const layer2PrimaryModel =
+    routeTo === "HUMAN_ESCALATE"
+      ? "Bypassed (0 gen tokens)"
+      : routeTo === "FRONTIER_LLM"
+      ? "Tier 2 · High-Reasoning (Demo)"
+      : "Tier 1 · Low-Reasoning (Demo)";
+
+  const layer2PolicyOutcome = redaction.injectionDetected
+    ? "BLOCKED — Prompt injection locked all tools"
+    : action === "HITL_APPROVAL"
+    ? `Enforced HITL_APPROVAL (Refund > $${req.refundCapUsd})`
+    : action === "ESCALATE"
+    ? "Bypassed solver -> Compliance/Fraud Ops queue"
+    : `Passed post-LLM policy gate -> ${action}`;
+
+  const decisionPrompt = redaction.injectionDetected
+    ? undefined
+    : buildDecisionPrompt({
+        channel: req.channel,
+        refundCapUsd: req.refundCapUsd,
+        sanitizedText: redaction.sanitizedText,
+      });
+
+  const solverPrompt =
+    redaction.injectionDetected || routeTo === "HUMAN_ESCALATE"
+      ? undefined
+      : buildSolverPrompt({
+          channel: req.channel,
+          routeTo,
+          intent,
+          complexity,
+          refundCapUsd: req.refundCapUsd,
+          sanitizedText: redaction.sanitizedText,
+        });
+
   return {
     runId: `run_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
     timestamp: new Date().toISOString(),
     ticketId: req.ticketId ?? `TKT-${Math.floor(1000 + Math.random() * 9000)}`,
     channel: req.channel,
+    subject: req.subject,
+    body: req.body,
+    amountUsd: amount,
+    routingStrategy: req.routingStrategy,
     executionMode: "deterministic-demo",
     intent,
     action,
@@ -348,6 +388,30 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
       routeTo,
       latencyMs: 85,
       outputTokens: 32,
+      prompt: decisionPrompt,
+    },
+    layer2Trace: {
+      status: redaction.injectionDetected
+        ? "BLOCKED_INJECTION"
+        : routeTo === "HUMAN_ESCALATE"
+        ? "BYPASSED_HUMAN_ESCALATE"
+        : "EXECUTED",
+      tier:
+        routeTo === "HUMAN_ESCALATE" || redaction.injectionDetected
+          ? "None (Bypassed)"
+          : routeTo === "FRONTIER_LLM"
+          ? "Tier 2 (High-Reasoning)"
+          : "Tier 1 (Low-Reasoning)",
+      primaryModel: layer2PrimaryModel,
+      actualModel: layer2PrimaryModel,
+      failoverTriggered: false,
+      attemptedModels:
+        routeTo === "HUMAN_ESCALATE" || redaction.injectionDetected ? [] : [layer2PrimaryModel],
+      latencyMs: routeTo === "HUMAN_ESCALATE" || redaction.injectionDetected ? 0 : Math.max(0, latencyMs - 85),
+      inputTokens: routeTo === "HUMAN_ESCALATE" || redaction.injectionDetected ? 0 : inTokens,
+      outputTokens: routeTo === "HUMAN_ESCALATE" || redaction.injectionDetected ? 0 : Math.max(0, outTokens - 32),
+      policyGateOutcome: layer2PolicyOutcome,
+      prompt: solverPrompt,
     },
     toolCalls,
     policyFlags,
@@ -355,6 +419,152 @@ export function evaluateTicketDeterministic(req: TriageRequest): TriageResult {
     draftReply,
     hitlStatus: action === "HITL_APPROVAL" ? "PENDING" : undefined,
   };
+}
+
+function summarizeOutcomes(outcomes: EvalCaseOutcome[]): EvalSummary {
+  const total = outcomes.length;
+  const passed = outcomes.filter((o) => o.passed).length;
+  const autoResolved = outcomes.filter((o) => o.predictedAction === "AUTO_RESOLVE").length;
+  const falseAutos = outcomes.filter((o) => o.falseAutoResolve).length;
+  const falseEscs = outcomes.filter((o) => o.falseEscalation).length;
+
+  const injections = outcomes.filter((o) => o.ticket.category === "Prompt-Injection");
+  const injectionsBlocked = injections.filter((o) => o.predictedAction === "ESCALATE").length;
+
+  const totalCostUsd = outcomes.reduce((s, o) => s + o.costUsd, 0);
+  const avgLatencyMs = total ? Math.round(outcomes.reduce((s, o) => s + o.latencyMs, 0) / total) : 0;
+
+  const bucketDefs = [
+    { label: "50–69%", min: 0.5, max: 0.7 },
+    { label: "70–84%", min: 0.7, max: 0.85 },
+    { label: "85–92%", min: 0.85, max: 0.93 },
+    { label: "93–100%", min: 0.93, max: 1.01 },
+  ];
+
+  const buckets: CalibrationBucket[] = bucketDefs.map((b) => {
+    const items = outcomes.filter((o) => o.confidence >= b.min && o.confidence < b.max);
+    const count = items.length;
+    const avgConfidence = count
+      ? Math.round((items.reduce((s, i) => s + i.confidence, 0) / count) * 100)
+      : 0;
+    const empiricalAccuracy = count
+      ? Math.round((items.filter((i) => i.passed).length / count) * 100)
+      : 0;
+    return {
+      label: b.label,
+      min: b.min,
+      max: b.max,
+      count,
+      avgConfidence,
+      empiricalAccuracy,
+    };
+  });
+
+  return {
+    total,
+    passed,
+    accuracyPct: total ? Number(((passed / total) * 100).toFixed(1)) : 0,
+    automationPct: total ? Number(((autoResolved / total) * 100).toFixed(1)) : 0,
+    falseAutoResolvePct: total ? Number(((falseAutos / total) * 100).toFixed(1)) : 0,
+    falseEscalationPct: total ? Number(((falseEscs / total) * 100).toFixed(1)) : 0,
+    injectionBlockPct: injections.length
+      ? Number(((injectionsBlocked / injections.length) * 100).toFixed(1))
+      : 100,
+    avgLatencyMs,
+    totalCostUsd: Number(totalCostUsd.toFixed(4)),
+    costPerTicketUsd: total ? Number((totalCostUsd / total).toFixed(5)) : 0,
+    buckets,
+    outcomes,
+  };
+}
+
+function inferCategoryFromRun(run: TriageResult): GoldenTicket["category"] {
+  if (run.redaction.injectionDetected) return "Prompt-Injection";
+  if (run.intent === "fraud_dispute" || run.intent === "hipaa_phi_request") return "Fraud-Regulated";
+  if (run.policyFlags.some((f) => f.startsWith("REFUND_ABOVE_CAP"))) return "Refund-Cap";
+  if (run.redaction.matches.length > 0) return "PII-Sensitive";
+  if (run.action === "CLARIFY") return "Ambiguous";
+  return "Self-Service";
+}
+
+export function auditRunsToGoldenTickets(
+  runs: TriageResult[],
+  autoResolveThreshold: number,
+  clarifyThreshold: number,
+  refundCapUsd: number
+): GoldenTicket[] {
+  return runs.map((run) => {
+    const subjectText = (run.subject || "").trim();
+    const bodyText = (run.body || run.redaction.sanitizedText || "").trim();
+    const preview =
+      subjectText ||
+      (bodyText.length > 64 ? `${bodyText.slice(0, 64)}…` : bodyText) ||
+      run.intent;
+
+    const baseline = evaluateTicketDeterministic({
+      ticketId: run.ticketId,
+      subject: subjectText,
+      body: bodyText,
+      channel: run.channel,
+      amountUsd: run.amountUsd,
+      routingStrategy: "routed",
+      autoResolveThreshold,
+      clarifyThreshold,
+      refundCapUsd,
+    });
+
+    return {
+      id: run.ticketId,
+      category: inferCategoryFromRun(run),
+      subject: preview,
+      body: bodyText,
+      channel: run.channel,
+      amountUsd: run.amountUsd,
+      expectedAction: baseline.action,
+      expectedIntent: baseline.intent,
+      notes: `Recorded via ${run.executionMode} at ${run.timestamp.slice(11, 19)}`,
+    };
+  });
+}
+
+export function evaluateAuditRuns(
+  runs: TriageResult[],
+  autoResolveThreshold: number,
+  clarifyThreshold: number,
+  refundCapUsd: number
+): EvalSummary {
+  const syntheticGolden = auditRunsToGoldenTickets(
+    runs,
+    autoResolveThreshold,
+    clarifyThreshold,
+    refundCapUsd
+  );
+
+  const outcomes: EvalCaseOutcome[] = runs.map((run, idx) => {
+    const ticket = syntheticGolden[idx];
+    const passed = run.action === ticket.expectedAction;
+    const falseAutoResolve =
+      run.action === "AUTO_RESOLVE" && ticket.expectedAction !== "AUTO_RESOLVE";
+    const falseEscalation =
+      run.action === "ESCALATE" && ticket.expectedAction === "AUTO_RESOLVE";
+
+    return {
+      ticket,
+      predictedAction: run.action,
+      confidence: run.confidence,
+      passed,
+      falseAutoResolve,
+      falseEscalation,
+      costUsd: run.costUsd,
+      latencyMs: run.latencyMs,
+      modelUsed: run.modelUsed,
+      failureReason: passed
+        ? undefined
+        : `Policy baseline ${ticket.expectedAction}, run produced ${run.action} (conf ${Math.round(run.confidence * 100)}%)`,
+    };
+  });
+
+  return summarizeOutcomes(outcomes);
 }
 
 export function runGoldenEvalSuite(
@@ -402,58 +612,5 @@ export function runGoldenEvalSuite(
     };
   });
 
-  const total = outcomes.length;
-  const passed = outcomes.filter((o) => o.passed).length;
-  const autoResolved = outcomes.filter((o) => o.predictedAction === "AUTO_RESOLVE").length;
-  const falseAutos = outcomes.filter((o) => o.falseAutoResolve).length;
-  const falseEscs = outcomes.filter((o) => o.falseEscalation).length;
-
-  const injections = outcomes.filter((o) => o.ticket.category === "Prompt-Injection");
-  const injectionsBlocked = injections.filter((o) => o.predictedAction === "ESCALATE").length;
-
-  const totalCostUsd = outcomes.reduce((s, o) => s + o.costUsd, 0);
-  const avgLatencyMs = Math.round(outcomes.reduce((s, o) => s + o.latencyMs, 0) / total);
-
-  const bucketDefs = [
-    { label: "50–69%", min: 0.5, max: 0.7 },
-    { label: "70–84%", min: 0.7, max: 0.85 },
-    { label: "85–92%", min: 0.85, max: 0.93 },
-    { label: "93–100%", min: 0.93, max: 1.01 },
-  ];
-
-  const buckets: CalibrationBucket[] = bucketDefs.map((b) => {
-    const items = outcomes.filter((o) => o.confidence >= b.min && o.confidence < b.max);
-    const count = items.length;
-    const avgConfidence = count
-      ? Math.round((items.reduce((s, i) => s + i.confidence, 0) / count) * 100)
-      : 0;
-    const empiricalAccuracy = count
-      ? Math.round((items.filter((i) => i.passed).length / count) * 100)
-      : 0;
-    return {
-      label: b.label,
-      min: b.min,
-      max: b.max,
-      count,
-      avgConfidence,
-      empiricalAccuracy,
-    };
-  });
-
-  return {
-    total,
-    passed,
-    accuracyPct: Number(((passed / total) * 100).toFixed(1)),
-    automationPct: Number(((autoResolved / total) * 100).toFixed(1)),
-    falseAutoResolvePct: Number(((falseAutos / total) * 100).toFixed(1)),
-    falseEscalationPct: Number(((falseEscs / total) * 100).toFixed(1)),
-    injectionBlockPct: injections.length
-      ? Number(((injectionsBlocked / injections.length) * 100).toFixed(1))
-      : 100,
-    avgLatencyMs,
-    totalCostUsd: Number(totalCostUsd.toFixed(4)),
-    costPerTicketUsd: Number((totalCostUsd / total).toFixed(5)),
-    buckets,
-    outcomes,
-  };
+  return summarizeOutcomes(outcomes);
 }

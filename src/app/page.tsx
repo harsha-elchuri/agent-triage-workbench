@@ -14,7 +14,7 @@ import { EvalHarnessPanel } from "@/components/EvalHarnessPanel";
 import { GovernancePanel } from "@/components/GovernancePanel";
 import { LiveTriagePanel } from "@/components/LiveTriagePanel";
 import { UnitEconomicsPanel } from "@/components/UnitEconomicsPanel";
-import type { TriageResult } from "@/lib/types";
+import type { HistoryScope, TriageResult } from "@/lib/types";
 
 type TabId = "architecture" | "triage" | "evals" | "economics" | "governance";
 
@@ -32,6 +32,7 @@ export default function HomePage() {
   const [clarifyThreshold] = useState(0.55);
   const [refundCapUsd, setRefundCapUsd] = useState(150);
   const [auditLog, setAuditLog] = useState<TriageResult[]>([]);
+  const [historyScope, setHistoryScope] = useState<HistoryScope>("golden");
   const [liveAvailable, setLiveAvailable] = useState({
     geminiConfigured: false,
     anthropicConfigured: false,
@@ -143,6 +144,10 @@ export default function HomePage() {
             setAutoResolveThreshold={setAutoResolveThreshold}
             clarifyThreshold={clarifyThreshold}
             refundCapUsd={refundCapUsd}
+            auditLog={auditLog}
+            historyScope={historyScope}
+            setHistoryScope={setHistoryScope}
+            onGoToTriage={() => setActiveTab("triage")}
           />
         )}
         {activeTab === "economics" && (
@@ -150,6 +155,10 @@ export default function HomePage() {
             autoResolveThreshold={autoResolveThreshold}
             clarifyThreshold={clarifyThreshold}
             refundCapUsd={refundCapUsd}
+            auditLog={auditLog}
+            historyScope={historyScope}
+            setHistoryScope={setHistoryScope}
+            onGoToTriage={() => setActiveTab("triage")}
           />
         )}
         {activeTab === "governance" && (
@@ -157,6 +166,9 @@ export default function HomePage() {
             auditLog={auditLog}
             refundCapUsd={refundCapUsd}
             setRefundCapUsd={setRefundCapUsd}
+            historyScope={historyScope}
+            setHistoryScope={setHistoryScope}
+            onGoToTriage={() => setActiveTab("triage")}
           />
         )}
         {activeTab === "architecture" && (
