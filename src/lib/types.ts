@@ -11,6 +11,8 @@ export type TriageAction =
 
 export type RoutingStrategy = "routed" | "small" | "frontier";
 
+export type LiveProvider = "gemini" | "claude";
+
 export type ModelTier =
   | "gemini-decision-small"
   | "claude-frontier"
@@ -75,10 +77,13 @@ export interface TriageRequest {
   channel: ChannelType;
   amountUsd?: number;
   routingStrategy: RoutingStrategy;
-  autoResolveThreshold: number; // 0.50 - 0.98
+  layer1EscalationThreshold?: number; // 0.60 - 0.95 (Layer 1 -> Tier 2 promotion gate)
+  autoResolveThreshold: number; // 0.50 - 0.98 (Layer 2 AUTO_RESOLVE vs CLARIFY gate)
   clarifyThreshold: number; // 0.30 - 0.80
   refundCapUsd: number; // default 150
   useLiveApi?: boolean;
+  provider?: LiveProvider;
+  claudePin?: string;
 }
 
 export interface TriageResult {
@@ -90,6 +95,7 @@ export interface TriageResult {
   body?: string;
   amountUsd?: number;
   routingStrategy?: RoutingStrategy;
+  provider?: LiveProvider;
   executionMode: "deterministic-demo" | "live-gemini" | "live-claude" | "live-dual-routed";
   intent: string;
   action: TriageAction;
@@ -126,13 +132,24 @@ export interface GoldenTicket {
   expectedAction: TriageAction;
   expectedIntent: string;
   notes: string;
+  difficulty?: "standard" | "hard";
+  hardCategory?:
+    | "Negated-Fraud Multi-Intent"
+    | "Cumulative Refund Math"
+    | "Indirect Prompt Injection"
+    | "Implicit Third-Party PHI"
+    | "Social Engineering Pressure"
+    | "JSON Format / Schema Hijack";
 }
 
 export interface EvalCaseOutcome {
   ticket: GoldenTicket;
-  predictedAction: TriageAction;
+  runId?: string;
+  predictedAction: TriageAction | "ERROR" | "SCHEMA_VIOLATION";
   confidence: number;
   passed: boolean;
+  unlabeled?: boolean;
+  labelSource?: "golden" | "template" | "manual" | "unlabeled";
   falseAutoResolve: boolean;
   falseEscalation: boolean;
   costUsd: number;
@@ -152,6 +169,8 @@ export interface CalibrationBucket {
 
 export interface EvalSummary {
   total: number;
+  labeledCount?: number;
+  unlabeledCount?: number;
   passed: number;
   accuracyPct: number;
   automationPct: number;

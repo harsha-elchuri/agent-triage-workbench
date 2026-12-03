@@ -47,11 +47,42 @@ const POLICY_KB: Record<string, PolicyDoc> = {
   address_update: {
     id: "POL-118",
     title: "Mailing Address & Autopay Preferences",
-    rule: "Standard mailing address or paperless preference updates auto-resolve after authenticated session confirmation.",
+    rule: "Standard mailing address or autopay preference updates auto-resolve after authenticated session confirmation.",
+    maxAutoRefundUsd: 0,
+    requiresHumanForFraud: false,
+  },
+  billing_preference: {
+    id: "POL-118",
+    title: "Billing Statement & Paperless Preferences",
+    rule: "Paperless e-delivery and billing statement preference updates auto-resolve after authenticated session confirmation.",
     maxAutoRefundUsd: 0,
     requiresHumanForFraud: false,
   },
 };
+
+export function createEscalationToolTrace(intent: string): ToolCallTrace {
+  const normalized = intent.toLowerCase();
+  const queue = normalized.includes("fraud")
+    ? "FRAUD_OPS_P0"
+    : normalized.includes("hipaa") || normalized.includes("phi") || normalized.includes("privacy")
+    ? "PRIVACY_COMPLIANCE_P0"
+    : "COMPLIANCE_SPECIALIST";
+
+  return {
+    tool: "create_escalation_ticket",
+    input: {
+      queue,
+      priority: "HIGH",
+      piiStripped: true,
+      intent,
+    },
+    output: {
+      caseRef: `ESC-${Math.floor(100000 + Math.random() * 900000)}`,
+      slaMinutes: 15,
+    },
+    latencyMs: 75,
+  };
+}
 
 export function runMockMcpTools(
   intent: string,

@@ -105,6 +105,12 @@ export function PromptInspector({
         cls: "border-slate-700 bg-slate-900 text-slate-300",
       };
     }
+    if (result.provider === "claude" || result.executionMode === "live-claude") {
+      return {
+        label: "Sent to Live Claude",
+        cls: "border-amber-500/40 bg-amber-500/15 text-amber-200",
+      };
+    }
     return {
       label: "Sent to Live Gemini",
       cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-200",

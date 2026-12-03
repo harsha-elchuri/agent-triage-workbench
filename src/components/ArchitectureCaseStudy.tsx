@@ -53,13 +53,13 @@ const QUESTIONS_ANSWERED = [
     question: "How do we stop PII leaks and prompt injections before they hit an LLM or tool?",
     where: "Live Triage + Governance & Audit (Stage E)",
     detail:
-      "Demonstrates deterministic Layer-0 PII masking (SSN, cards, emails, member IDs), injection blocking that locks MCP tools, and an immutable audit log.",
+      "Demonstrates deterministic Layer-0 PII masking (SSN, cards, emails, member IDs), injection blocking that locks MCP tools, and a session decision audit log (in-memory demo; append-only store in prod).",
   },
   {
     question: "What happens to accuracy, Voice SLA (≤1.2s), and false auto-resolves if we tune thresholds?",
-    where: "30-Case Eval Harness (Stage C)",
+    where: "45-Case Eval Harness (Stage C)",
     detail:
-      "Lets you drag the auto-resolve confidence gate across 30 golden tickets (Chat, Voice, Email) and watch guardrail violations and calibration shift live.",
+      "Lets you drag the auto-resolve confidence gate across 45 golden tickets (20 standard + 25 hard discriminators across Chat, Voice, Email) and compare deterministic simulator vs. measured cross-vendor LLM benchmarks.",
   },
   {
     question: "Does a hybrid Decision-Model + Frontier stack actually beat Frontier-only or human support on ROI?",
@@ -94,8 +94,8 @@ export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStud
               <strong className="text-white">production-grade, regulated enterprise support agent</strong>{" "}
               (banking / healthcare-style workflows) without stalling in Risk, Legal, or FinOps review.
               It walks through all five pillars—deterministic guardrails, multi-model Decision Routing,
-              least-privilege MCP tools with HITL approvals, a 30-case golden eval harness, and all-in
-              unit economics.
+              least-privilege MCP tools with HITL approvals, a 45-case golden eval harness (20
+              standard + 25 hard discriminators), and all-in unit economics.
             </p>
           </div>
 
@@ -216,7 +216,7 @@ export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStud
             <p className="mt-1">
               <strong>Chose:</strong> Hard-coded PII masking, injection blocking, spend caps, and
               refund limits wrapping the LLM. <strong>Gave up:</strong> Slightly more boilerplate
-              for 100% deterministic compliance guarantees that pass bank/payer Risk reviews.
+              for deterministic compliance guardrails on explicit rules that stand up to bank/payer Risk reviews.
             </p>
           </div>
           <div className="rounded-lg border border-slate-800 bg-slate-950 p-3.5">

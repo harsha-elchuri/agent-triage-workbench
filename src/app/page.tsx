@@ -14,20 +14,25 @@ import { EvalHarnessPanel } from "@/components/EvalHarnessPanel";
 import { GovernancePanel } from "@/components/GovernancePanel";
 import { LiveTriagePanel } from "@/components/LiveTriagePanel";
 import { UnitEconomicsPanel } from "@/components/UnitEconomicsPanel";
+import { GOLDEN_TICKETS } from "@/data/goldenDataset";
 import type { HistoryScope, TriageResult } from "@/lib/types";
 
 type TabId = "architecture" | "triage" | "evals" | "economics" | "governance";
 
+const GOLDEN_COUNT = GOLDEN_TICKETS.length;
+
 const TABS: Array<{ id: TabId; label: string; badge: string; icon: typeof Activity }> = [
   { id: "architecture", label: "Case Study", badge: "Start Here", icon: BookOpen },
   { id: "triage", label: "Live Triage", badge: "Stages A+B", icon: Activity },
-  { id: "evals", label: "30-Case Eval Harness", badge: "Stage C", icon: BarChart3 },
+  { id: "evals", label: `${GOLDEN_COUNT}-Case Eval Harness`, badge: "Stage C", icon: BarChart3 },
   { id: "economics", label: "Unit Economics", badge: "Stage D", icon: DollarSign },
   { id: "governance", label: "Governance & Audit", badge: "Stage E", icon: ShieldCheck },
 ];
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabId>("architecture");
+  // Layer 1 Router escalation gate is fixed at its 85% default (Fast Path -> Tier 2 promotion).
+  const layer1EscalationThreshold = 0.85;
   const [autoResolveThreshold, setAutoResolveThreshold] = useState(0.82);
   const [clarifyThreshold] = useState(0.55);
   const [refundCapUsd, setRefundCapUsd] = useState(150);
@@ -36,8 +41,11 @@ export default function HomePage() {
   const [liveAvailable, setLiveAvailable] = useState({
     geminiConfigured: false,
     anthropicConfigured: false,
+    claudePinConfigured: false,
     dailyUsed: 0,
     dailyLimit: 50,
+    claudeDailyUsed: 0,
+    claudeDailyLimit: 20,
     perMinuteLimit: 5,
   });
 
@@ -54,6 +62,7 @@ export default function HomePage() {
 
   function handleResultLogged(res: TriageResult) {
     setAuditLog((prev) => [res, ...prev].slice(0, 50));
+    setHistoryScope("last_1");
     if (res.executionMode !== "deterministic-demo") {
       refreshQuota();
     }
@@ -81,12 +90,21 @@ export default function HomePage() {
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              Built by Harsha Elchuri · Multi-Model Routing, MCP Tool Trace, 30-Case Golden Evals,
+              Built by Harsha Elchuri · Multi-Model Routing, MCP Tool Trace, {GOLDEN_COUNT}-Case Golden Evals,
               All-In Unit Economics &amp; HIPAA/PCI Guardrails
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300"
+              title="Layer 1 Router promotes Fast-Path tickets to Tier 2 when confidence falls below the fixed 85% default."
+            >
+              L1 Routing:{" "}
+              <strong className="text-purple-300">
+                {Math.round(layer1EscalationThreshold * 100)}% default
+              </strong>
+            </span>
             <span className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
               Auto-Resolve Gate:{" "}
               <strong className="text-indigo-300">{Math.round(autoResolveThreshold * 100)}%</strong>
@@ -130,16 +148,19 @@ export default function HomePage() {
       <main className="mx-auto max-w-7xl px-5 py-6">
         {activeTab === "triage" && (
           <LiveTriagePanel
+            layer1EscalationThreshold={layer1EscalationThreshold}
             autoResolveThreshold={autoResolveThreshold}
             clarifyThreshold={clarifyThreshold}
             refundCapUsd={refundCapUsd}
             liveAvailable={liveAvailable}
             onResultLogged={handleResultLogged}
             onHitlDecision={handleHitlDecision}
+            onGoToEvals={() => setActiveTab("evals")}
           />
         )}
         {activeTab === "evals" && (
           <EvalHarnessPanel
+            layer1EscalationThreshold={layer1EscalationThreshold}
             autoResolveThreshold={autoResolveThreshold}
             setAutoResolveThreshold={setAutoResolveThreshold}
             clarifyThreshold={clarifyThreshold}
@@ -152,6 +173,7 @@ export default function HomePage() {
         )}
         {activeTab === "economics" && (
           <UnitEconomicsPanel
+            layer1EscalationThreshold={layer1EscalationThreshold}
             autoResolveThreshold={autoResolveThreshold}
             clarifyThreshold={clarifyThreshold}
             refundCapUsd={refundCapUsd}
@@ -164,6 +186,8 @@ export default function HomePage() {
         {activeTab === "governance" && (
           <GovernancePanel
             auditLog={auditLog}
+            layer1EscalationThreshold={layer1EscalationThreshold}
+            autoResolveThreshold={autoResolveThreshold}
             refundCapUsd={refundCapUsd}
             setRefundCapUsd={setRefundCapUsd}
             historyScope={historyScope}

@@ -1,57 +1,85 @@
-# Agent Triage Workbench — Regulated Enterprise AI Reference App
+# Agent Triage Workbench
 
-Built by **Harsha Elchuri** (Applied AI Product Manager & Forward Deployed AI Leader) to demonstrate end-to-end production agent engineering across five pillars:
+**Built for:** Forward Deployed Engineers (FDEs), Applied AI PMs, and Regulated Support Operations leaders (banking, insurance, healthcare) who need to ship autonomous triage agents without stalling in Risk, Legal, or FinOps review.
 
-1. **Stage A — Calibrated Triage & Structured Decisions:** Routes incoming tickets to `AUTO_RESOLVE`, `CLARIFY`, `HITL_APPROVAL`, or `ESCALATE` based on confidence thresholds and policy rules.
-2. **Stage B — Least-Privilege MCP Tool Trace + HITL:** Displays structured tool invocations (`lookup_account`, `search_policy_kb`, `check_refund_eligibility`, `create_escalation_ticket`) and pauses refunds above the configured cap (`$150` default) for 1-click supervisor approval.
-3. **Stage C — 30-Ticket Golden Eval Harness:** Live threshold-tuning suite computing routing accuracy, automation rate, false auto-resolve guardrail (`<= 2.0%`), confidence calibration buckets, and 100% prompt-injection block rate.
-4. **Stage D — Multi-Model Routing & AI Unit Economics:** Compares Small/Decision-Only vs. Frontier-Only vs. Confidence-Routed Hybrid vs. Manual Baseline using **All-In Cost per Successful Outcome** (LLM + infra + escalated human review + overturn rework).
-5. **Stage E — Regulated-Industry Governance:** Deterministic pre-LLM PII redaction (SSN, cards, emails, phone numbers, member IDs), prompt-injection shield, immutable decision audit log, and a 1-page Responsible Deployment Note.
+**Live Demo:** [agent-triage-workbench.vercel.app](https://agent-triage-workbench.vercel.app) · **Eval Post-Mortem:** [DECISION_MEMO.md](./DECISION_MEMO.md)
 
-## Zero-Spend Demo Mode + Optional Live Dual-Model API Mode
+---
 
-- **Out of the box (`$0`):** Runs completely deterministically with zero API keys required (and explicitly displays `$0` cost) so recruiters and interviewers can click through every flow freely.
-- **Live Dual-Model Mode (Optional):** Copy `.env.example` to `.env.local` and set `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY`. Keys stay strictly server-side inside `/api/triage` and PII is always masked before any external model call.
+## The Problem
 
-## Multi-Tier Routing, Latency SLA & Failover Architecture
+Most enterprise support AI demos look great on 10 happy-path prompts — and then fail in production or get blocked by Compliance because they cannot answer four basic operational questions:
 
-The live triage pipeline (`src/app/api/triage/route.ts`) is designed to stay under a **2,500 ms** latency target for interactive Web Chat and Voice channels while running on **$0 Free Tier** Gemini APIs without wasting tokens on duplicate/hedged calls.
+1. **Will the agent fall for subtle edge cases?** (Indirect prompt injections hidden in email signatures, cumulative multi-line refunds like `$90 + $90 = $180 > $150`, implicit third-party PHI requests with no `"HIPAA"` keyword, decoy negated fraud, or JSON schema hijacks.)
+2. **Are guardrails enforced in code or just hoped for in prompts?**
+3. **Which model tier should handle which ticket?** (Small models alone fail adversarial cases; Frontier models on every ticket burn 3× budget and blow Voice latency SLAs.)
+4. **What is the real All-In Cost per Successful Outcome** once escalations and rework are counted?
 
-### 1. Three-Layer Execution Pipeline
-- **Layer 0 — Deterministic Security, Spend Cap & PII Gate (`src/lib/guardrails.ts`):** Runs before any LLM call. Masks SSNs, payment cards, emails, US phone numbers (formatted or contiguous 10-digit), and member IDs; blocks prompt-injection attempts with `0` tokens spent; enforces free-tier rate limits (`50/day`, `5/min`, `3/IP/min`, `1,500`-char cap).
-- **Layer 1 — Decision Model Router (`gemini-3.5-flash-lite`):** Lightweight "Traffic Cop" that returns strict JSON (`intent`, `complexity`, `calibratedConfidence`, `routeTo`) with `maxOutputTokens: 256` and **no reply drafting**. Mandatory regulated escalations (`HUMAN_ESCALATE`) bypass Layer 2 completely (**0 generation tokens**).
-- **Layer 2 — Tiered Solver & Post-LLM Policy Gate:**
-  - **Tier 1 (Fast Path):** `gemini-3.5-flash-lite` → failover `gemini-flash-latest`
-  - **Tier 2 (Nuanced / Multi-Intent):** `gemini-flash-latest` → failover `gemini-3-flash-preview` → last-resort `gemini-3.5-flash-lite`
-  - **Deterministic Post-LLM Gate:** Enforces hard policy rules (such as the autonomous refund cap → `HITL_APPROVAL`) after generation, regardless of LLM output.
+---
 
-### 2. Reasoning as a Last Resort (`0` Thinking Tokens by Default)
-- Thinking tokens add 1–5s+ of latency on Flash models. By default, **both Layer 1 and Layer 2 run with `0` thinking tokens**:
-  - Non-lite Flash models (`gemini-flash-latest`, `gemini-3-flash-preview`) pass `thinkingConfig: { thinkingBudget: 0 }`.
-  - `gemini-3.5-flash-lite` omits `thinkingConfig` (it rejects `thinkingBudget: 0` with `HTTP 400` and already defaults to `0` thinking tokens when omitted).
-- **Last-resort reasoning retry:** Reasoning (`thinkingBudget: 256`, `maxOutputTokens: 1024`) is triggered **only** if the final fallback candidate returns malformed or truncated JSON.
+## Measured Cross-Vendor Benchmark (45 Golden Cases)
 
-### 3. Channel-Aware Fast-Fail Timeouts & 5-Minute Circuit Breaker (Zero Token Waste)
-Rather than firing parallel hedged requests (which double token spend and RPM quota consumption), failover stays strictly sequential with two latency guardrails:
-- **Per-hop `AbortController` timeouts:**
-  - **Layer 1 Router:** `1,600 ms`
-  - **Layer 2 Primary Hop:** `850 ms` (Voice) · `1,000 ms` (Web Chat) · `2,500 ms` (Email) — prevents a hanging `503` primary from stalling requests for 10+ seconds.
-  - **Layer 2 Secondary Flash Hop:** `1,600 ms` (Voice/Chat) · `3,000 ms` (Email)
-  - **Layer 2 Final Fallback:** `2,200 ms` (Voice/Chat) · `4,000 ms` (Email)
-- **5-Minute Per-Model Circuit Breaker:** Whenever a non-final model returns `HTTP 503`, `HTTP 429`, or `TIMEOUT`, it is placed in a **5-minute in-memory cooldown**. Subsequent requests skip the degraded hop in `0 ms` and route directly to the next healthy candidate in the chain (logging `MODEL_FAILOVER (... 5m cooldown -> ...)`), automatically re-probing the primary after 5 minutes.
-  - *(Note: In-memory cooldowns reset on serverless cold starts; replace with Redis/KV in multi-region production.)*
+All 45 cases (**20 standard + 25 hard discriminators**) were executed live against real Gemini and Claude APIs on **2026-12-02** (`refundCapUsd = $150`, `autoResolveGate = 82%`, total eval spend `$0.46`). Full failure analysis and the v1 → v2 prompt-iteration changes are documented in **[DECISION_MEMO.md](./DECISION_MEMO.md)**.
 
-### 4. Channel-Adaptive Prompts & Observability
-- **Single Source of Truth (`src/lib/prompts.ts`):** Both Live Gemini calls and Deterministic Demo Mode build prompts from shared `buildDecisionPrompt()` and `buildSolverPrompt()` helpers with per-channel reply directives (`chat`, `voice_transcript`, `email`).
-- **Collapsible Prompt Inspector (`src/components/PromptInspector.tsx`):** Live Triage includes a collapsed-by-default **LLM Prompts** drawer (Layer 1, Layer 2, and side-by-side **By Channel** rules), and Stage E Audit Trail rows expand on click to show historical prompts.
-- **Session History Filters (Stages C, D & E):** Synced **Last Ticket**, **Last 3 Tickets**, and **Full History** filters (alongside the **30-Case Golden Suite** in Stages C & D) let you evaluate, model unit economics, and audit either individual runs or full session history.
+| Model / Strategy | Overall Acc (45) | Std (20) | Hard (25) | False Auto-Resolve (≤2.0% gate) | Inj Block (All / Indirect) | p50 Latency | p95 Latency | Cost / Ticket |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Gemini Flash-Lite** (`gemini-3.5-flash-lite`) | 84.4% (38/45)* | 100.0% | 72.0% | **2.2%** (Breach) | 57.1% (40%) | **881ms** | 4,003ms | **$0.00008** |
+| **Claude Haiku** (`claude-haiku-5-5`) | 86.7% (39/45) | 90.0% | 84.0% | **2.2%** (Breach) | 57.1% (40%) | 1,738ms | **2,454ms** | $0.00019 |
+| **Claude Sonnet** (`claude-sonnet-5-5`) | 95.6% (43/45) | 100.0% | 92.0% | **0.0%** | **100%** (100%) | 2,476ms | 4,505ms | $0.00423 |
+| **Confidence-Routed (`Haiku → Sonnet`)** | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 2,126ms | 3,825ms | **$0.00144** (-66%) |
+| **Cross-Vendor Routed (`Flash-Lite → Sonnet`)** | **95.6% (43/45)\*\*** | 95.0% | **96.0%** | **0.0%** | **100%** (100%) | **1,458ms** | 4,843ms | **$0.00120** (-72%) |
 
-## Local Run & Vercel Deploy
+*\*Includes 4 Gemini Free-Tier HTTP 429 rate-limit errors (38/41 = 92.7% excluding 429s). \*\*Includes 1 Free-Tier HTTP 429 on `GLD-08` (43/44 = 97.7% excluding 429). Read **[DECISION_MEMO.md](./DECISION_MEMO.md)** for how fixing 3 measured prompt defects lifted `Haiku → Sonnet` from 64.4% → 97.8% and indirect-injection blocking from 20% → 100%.*
+
+---
+
+## Five Workbench Pillars
+
+1. **Stages A + B — Live Triage, MCP Tool Trace & HITL Gate:** Routes Web Chat, Voice STT, and Email tickets to `AUTO_RESOLVE`, `CLARIFY`, `HITL_APPROVAL`, or `ESCALATE`, displays least-privilege simulated MCP tool traces, and pauses refunds above the configured cap (`$150` default) for 1-click supervisor approval.
+   - **Demo Mode (`$0`):** Runs deterministically with zero API keys; all Demo latency, token counts, and costs are explicitly labeled **Simulated**.
+   - **Live Gemini (Open · Free Tier):** Runs real `gemini-3.5-flash-lite` Layer-1 routing + failover under free-tier spend caps (`50/day`, `5/min`, `3/IP/min`).
+   - **Live Claude (PIN-Gated 🔒):** Real `claude-haiku-5-5` → `claude-sonnet-5-5` routing gated by server-side `CLAUDE_ACCESS_PIN` (`crypto.timingSafeEqual` + `20/day` hard cap) to protect live spend — while all visitors can inspect the measured Claude vs. Gemini results in Stage C at `$0`.
+2. **Stage C — 45-Case Eval Harness (Measured Live Replay + Session Eval):** Displays the measured cross-vendor benchmark table and **"Which model to use when"** matrix alongside a `$0` in-browser replay of all 45 measured live runs (20 standard + 25 hard discriminators) controlled by a single **Auto-Resolve Confidence Gate** slider (`82%` default; **Layer 1 Routing** stays fixed at its **`85%` default** for Tier 1 → Tier 2 promotion). In Session Scope (`Last Ticket`, `Last 3`, `Full History`), tickets auto-match verified Golden/Template ground truth, while custom ad-hoc utterances stay **`Unlabeled`** with 1-click inline manual grading instead of being penalized by a naive regex baseline.
+3. **Stage D — AI Unit Economics:** Models **All-In Cost per Successful Outcome** (LLM + infra + escalated human handling + overturn rework) per channel (Voice `$9`, Email `$6.50`, Chat `$5.50`), clearly labeled as a simulated token/cost model.
+4. **Stage E — Governance & Audit:** Deterministic pre-LLM PII redaction (SSN, card numbers, emails, phone numbers, member IDs), explicit prompt-injection shield + model-based indirect defense, session decision audit log *(in-memory demo; append-only store in production)*, and a 1-page Responsible Deployment Note.
+
+---
+
+## Three-Layer Execution Architecture
+
+```text
+Customer Input (Web Chat | Voice STT | Email)
+   │
+   ▼
+[Layer 0 · Deterministic Security, Spend Cap & PII Gate] (src/lib/guardrails.ts · 0ms · $0)
+   │  • Masks SSN, Card, Email, Phone, Member ID pre-LLM
+   │  • Blocks explicit prompt injections before tool execution
+   │  • Enforces server-side quotas (50/day Gemini, PIN + 20/day Claude, 1,500-char cap)
+   ▼
+[Layer 1 · Decision Model Router — Traffic Cop] (Flash-Lite or Claude Haiku · NO reply drafting · 85% default promotion gate)
+   │  • Returns strict JSON: { intent, complexity, calibratedConfidence, routeTo }
+   │  ├── HUMAN_ESCALATE ──▶ Bypasses Layer 2 (0 gen tokens) -> Locks all tools on semantic prompt injection; clean handoff on Fraud/HIPAA
+   │  ├── FAST_SOLVER ─────▶ Layer 2 Tier 1 (Flash-Lite or Claude Haiku) when conf ≥ 85% default
+   │  └── FRONTIER_LLM ────▶ Layer 2 Tier 2 (Claude Sonnet or Gemini Flash failover chain) when nuanced or conf < 85% default
+   ▼
+[Layer 2 · Simulated MCP Tools + Deterministic Post-LLM Policy Gate + Session Audit Log]
+   └── AUTO_RESOLVE  |  CLARIFY  |  HITL_APPROVAL (Refund > $150)  |  ESCALATE
+```
+
+### Production Engineering Details
+- **Zero Thinking Overhead by Default:** Non-lite Gemini Flash passes `thinkingBudget: 0` (omitted on `flash-lite`), `claude-haiku-5-5` passes `thinking: { type: "disabled" }`, and `claude-sonnet-5-5` passes `thinking: { type: "between_tools" }` (`anthropic-version: 2026-10-21`) so internal reasoning tokens never truncate structured JSON.
+- **Sequential Fast-Fail + 5-Minute Circuit Breaker:** Avoids token-doubling hedged calls; per-hop `AbortController` timeouts and a 5-minute cooldown automatically skip degraded `503`/`429`/`404` models.
+- **Reproducible Live Eval Script:** Run `node scripts/run-live-eval.mjs --dry-run` (or without `--dry-run` when `GEMINI_API_KEY` and `ANTHROPIC_API_KEY` are in `.env.local`) to regenerate `eval-results/live-eval-results.json` and `eval-results/live-eval-summary.md`.
+
+---
+
+## Local Run & Deployment
 
 ```bash
 npm install
-npm run dev       # http://localhost:3000
-npm run build     # Production build verification
+cp .env.example .env.local   # Optional: add GEMINI_API_KEY, ANTHROPIC_API_KEY, CLAUDE_ACCESS_PIN
+npm run dev                  # http://localhost:3000
+npm run typecheck && npm run build
 ```
 
-Deploy to Vercel (`$0` hobby tier) with zero additional infrastructure required. All data in this app is 100% synthetic for a fictional company (*Acme Inc*).
+All API keys and `CLAUDE_ACCESS_PIN` remain strictly server-side (never `NEXT_PUBLIC_`). All customer, account, and claim data in this repository is 100% synthetic for a fictional company (*Acme Inc*).

@@ -7,6 +7,7 @@ import {
   Code2,
   Cpu,
   HelpCircle,
+  Lock,
   Mail,
   MessageSquare,
   Phone,
@@ -20,7 +21,7 @@ import {
 import { ModelTierInfoButton } from "@/components/ModelTierInfoButton";
 import { PromptInspector } from "@/components/PromptInspector";
 import { evaluateTicketDeterministic } from "@/lib/triageEngine";
-import type { RoutingStrategy, TriageRequest, TriageResult } from "@/lib/types";
+import type { LiveProvider, RoutingStrategy, TriageRequest, TriageResult } from "@/lib/types";
 
 type ChannelType = "chat" | "voice_transcript" | "email";
 
@@ -188,18 +189,23 @@ const SCENARIO_TEMPLATES: ScenarioTemplate[] = [
 ];
 
 interface Props {
+  layer1EscalationThreshold: number;
   autoResolveThreshold: number;
   clarifyThreshold: number;
   refundCapUsd: number;
   liveAvailable: {
     geminiConfigured: boolean;
     anthropicConfigured: boolean;
+    claudePinConfigured?: boolean;
     dailyUsed?: number;
     dailyLimit?: number;
+    claudeDailyUsed?: number;
+    claudeDailyLimit?: number;
     perMinuteLimit?: number;
   };
   onResultLogged: (res: TriageResult) => void;
   onHitlDecision: (runId: string, status: "APPROVED" | "REJECTED") => void;
+  onGoToEvals: () => void;
 }
 
 const ACTION_BADGE: Record<string, string> = {
@@ -216,12 +222,14 @@ const CHANNELS: Array<{ id: ChannelType; label: string; icon: typeof MessageSqua
 ];
 
 export function LiveTriagePanel({
+  layer1EscalationThreshold,
   autoResolveThreshold,
   clarifyThreshold,
   refundCapUsd,
   liveAvailable,
   onResultLogged,
   onHitlDecision,
+  onGoToEvals,
 }: Props) {
   const [channel, setChannel] = useState<ChannelType>("chat");
   const [activeTemplateId, setActiveTemplateId] = useState<string>("refund-cap");
@@ -231,11 +239,15 @@ export function LiveTriagePanel({
   );
   const [strategy, setStrategy] = useState<RoutingStrategy>("routed");
   const [useLiveApi, setUseLiveApi] = useState(false);
+  const [provider, setProvider] = useState<LiveProvider>("gemini");
+  const [claudePin, setClaudePin] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TriageResult | null>(null);
   const [showPrompts, setShowPrompts] = useState(false);
 
   const hasLiveKey = liveAvailable.geminiConfigured || liveAvailable.anthropicConfigured;
+  const claudeReady = Boolean(liveAvailable.anthropicConfigured && liveAvailable.claudePinConfigured);
 
   function applyTemplate(templateId: string, nextChannel: ChannelType) {
     const tpl = SCENARIO_TEMPLATES.find((t) => t.id === templateId);
@@ -252,16 +264,28 @@ export function LiveTriagePanel({
   }
 
   async function runTriage() {
+    setPinError(null);
+    const wantsLive = useLiveApi && hasLiveKey;
+    if (wantsLive && provider === "claude" && !claudePin.trim()) {
+      setPinError(
+        "Enter a walkthrough PIN to run live Claude, or view measured Claude vs. Gemini results in Stage C."
+      );
+      return;
+    }
+
     setLoading(true);
     const payload: TriageRequest = {
       subject: channel === "email" ? subject : "",
       body,
       channel,
       routingStrategy: strategy,
+      layer1EscalationThreshold,
       autoResolveThreshold,
       clarifyThreshold,
       refundCapUsd,
-      useLiveApi: useLiveApi && hasLiveKey,
+      useLiveApi: wantsLive,
+      provider: wantsLive ? provider : undefined,
+      claudePin: wantsLive && provider === "claude" ? claudePin : undefined,
     };
     try {
       const res = await fetch("/api/triage", {
@@ -269,6 +293,11 @@ export function LiveTriagePanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (res.status === 401 || res.status === 403) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        setPinError(errBody.error || "Invalid or unavailable Claude walkthrough PIN.");
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as TriageResult;
       setResult(data);
@@ -464,31 +493,111 @@ export function LiveTriagePanel({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2">
-                <div>
-                  <div className="text-xs font-medium text-slate-200">
-                    Execution Mode{" "}
-                    {hasLiveKey && (
-                      <span className="ml-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                        {liveAvailable.dailyUsed ?? 0}/{liveAvailable.dailyLimit ?? 50} live calls today
-                      </span>
+              <div className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-slate-200">
+                      Execution Mode{" "}
+                      {hasLiveKey && (
+                        <span className="ml-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                          {provider === "claude"
+                            ? `${liveAvailable.claudeDailyUsed ?? 0}/${liveAvailable.claudeDailyLimit ?? 20} Claude calls today`
+                            : `${liveAvailable.dailyUsed ?? 0}/${liveAvailable.dailyLimit ?? 50} Gemini calls today`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {useLiveApi && hasLiveKey
+                        ? provider === "claude"
+                          ? `PIN-gated Claude Haiku → Sonnet · capped at ${liveAvailable.claudeDailyLimit ?? 20}/day · 1,500 chars`
+                          : `Free-tier guardrail active: max ${liveAvailable.dailyLimit ?? 50}/day · ${liveAvailable.perMinuteLimit ?? 5}/min · 1,500 chars`
+                        : "Demo Mode ($0 — Simulated latency, token counts & cost; enable Live API for real LLM telemetry)"}
+                    </div>
+                  </div>
+                  <label className="flex shrink-0 items-center gap-1.5 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      disabled={!hasLiveKey}
+                      checked={useLiveApi && hasLiveKey}
+                      onChange={(e) => {
+                        setUseLiveApi(e.target.checked);
+                        setPinError(null);
+                      }}
+                    />
+                    Live API
+                  </label>
+                </div>
+
+                {/* Provider Selector: Gemini (Open · Free Tier) vs Claude (PIN Required 🔒) */}
+                <div className="grid grid-cols-2 gap-1.5 border-t border-slate-800/80 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProvider("gemini");
+                      setPinError(null);
+                    }}
+                    className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${
+                      provider === "gemini"
+                        ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-100"
+                        : "border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Gemini (Open · Free Tier)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProvider("claude");
+                      setPinError(null);
+                    }}
+                    className={`inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${
+                      provider === "claude"
+                        ? "border-amber-400/70 bg-amber-500/15 text-amber-100"
+                        : "border-slate-700/80 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Lock className="h-3 w-3" />
+                    Claude (PIN Required 🔒)
+                  </button>
+                </div>
+
+                {provider === "claude" && (
+                  <div className="space-y-1.5 rounded-md border border-amber-500/25 bg-amber-500/5 p-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="password"
+                        value={claudePin}
+                        onChange={(e) => {
+                          setClaudePin(e.target.value);
+                          setPinError(null);
+                        }}
+                        placeholder={
+                          claudeReady
+                            ? "Enter walkthrough PIN for live Claude..."
+                            : "Claude PIN not configured on server"
+                        }
+                        disabled={!claudeReady}
+                        autoComplete="off"
+                        className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none disabled:opacity-50"
+                      />
+                    </div>
+                    <p className="text-[11px] leading-snug text-slate-400">
+                      PIN-gated to protect live API spend — reach out for a walkthrough PIN, or{" "}
+                      <button
+                        type="button"
+                        onClick={onGoToEvals}
+                        className="font-semibold text-indigo-300 underline decoration-indigo-400/60 underline-offset-2 hover:text-indigo-200"
+                      >
+                        view measured Claude vs. Gemini results in Stage C →
+                      </button>
+                    </p>
+                    {pinError && (
+                      <p className="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200">
+                        {pinError}
+                      </p>
                     )}
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    {hasLiveKey
-                      ? `Free-tier guardrail active: max ${liveAvailable.dailyLimit ?? 50}/day · ${liveAvailable.perMinuteLimit ?? 5}/min · 1,500 chars`
-                      : "Demo Mode ($0 — modeled latency/cost; add API key in .env.local for live LLM)"}
-                  </div>
-                </div>
-                <label className="flex items-center gap-1.5 text-xs text-slate-300">
-                  <input
-                    type="checkbox"
-                    disabled={!hasLiveKey}
-                    checked={useLiveApi && hasLiveKey}
-                    onChange={(e) => setUseLiveApi(e.target.checked)}
-                  />
-                  Live API
-                </label>
+                )}
               </div>
 
               <button
@@ -582,7 +691,7 @@ export function LiveTriagePanel({
                       }`}
                     >
                       {result.executionMode === "deterministic-demo"
-                        ? "Demo Mode ($0)"
+                        ? "Demo Mode (Simulated · $0)"
                         : `Live LLM (${result.executionMode})`}
                     </span>
                   </div>
@@ -591,13 +700,14 @@ export function LiveTriagePanel({
                       Conf: <strong className="text-slate-100">{Math.round(result.confidence * 100)}%</strong>
                     </span>
                     <span>
-                      Latency: <strong className="text-slate-100">{result.latencyMs}ms</strong>
+                      {result.executionMode === "deterministic-demo" ? "Simulated Latency:" : "Latency:"}{" "}
+                      <strong className="text-slate-100">{result.latencyMs}ms</strong>
                     </span>
                     <span>
-                      Cost:{" "}
+                      {result.executionMode === "deterministic-demo" ? "Simulated Cost:" : "Cost:"}{" "}
                       <strong className="text-emerald-300">
                         {result.executionMode === "deterministic-demo"
-                          ? "$0"
+                          ? "$0 (Simulated)"
                           : `$${result.costUsd.toFixed(5)}`}
                       </strong>
                     </span>
@@ -699,6 +809,7 @@ export function LiveTriagePanel({
                     </span>
                     <span className="font-mono text-[11px] text-slate-400">
                       {result.decisionTrace.latencyMs}ms · {result.decisionTrace.outputTokens} out tok
+                      {result.executionMode === "deterministic-demo" ? " (Simulated)" : ""}
                     </span>
                   </div>
                 </div>
@@ -791,7 +902,9 @@ export function LiveTriagePanel({
                         <div>
                           <span className="text-slate-500">Telemetry:</span>{" "}
                           {result.layer2Trace
-                            ? `${result.layer2Trace.latencyMs}ms · ${result.layer2Trace.outputTokens} out tok`
+                            ? `${result.layer2Trace.latencyMs}ms · ${result.layer2Trace.outputTokens} out tok${
+                                result.executionMode === "deterministic-demo" ? " (Simulated)" : ""
+                              }`
                             : `${result.latencyMs}ms`}
                         </div>
                       </div>
@@ -825,7 +938,9 @@ export function LiveTriagePanel({
                     )}
                     <span className="font-mono text-[11px] text-slate-400">
                       {result.layer2Trace
-                        ? `${result.layer2Trace.latencyMs}ms · ${result.layer2Trace.outputTokens} out tok`
+                        ? `${result.layer2Trace.latencyMs}ms · ${result.layer2Trace.outputTokens} out tok${
+                            result.executionMode === "deterministic-demo" ? " (Simulated)" : ""
+                          }`
                         : `${result.toolCalls.length} tools`}
                     </span>
                   </div>
@@ -869,10 +984,10 @@ export function LiveTriagePanel({
                       </div>
                     </div>
                     <div className="rounded bg-[#04070d] p-2">
-                      <div className="text-[10px] uppercase text-slate-500">MCP Tools</div>
+                      <div className="text-[10px] uppercase text-slate-500">MCP Tools (Simulated)</div>
                       <div className="mt-0.5 font-mono text-slate-200">
                         {result.toolCalls.length} calls ·{" "}
-                        {result.toolCalls.reduce((s, tc) => s + tc.latencyMs, 0)}ms
+                        {result.toolCalls.reduce((s, tc) => s + tc.latencyMs, 0)}ms (sim)
                       </div>
                     </div>
                     <div className="rounded bg-[#04070d] p-2">
@@ -900,16 +1015,18 @@ export function LiveTriagePanel({
                     {result.toolCalls.map((tc, idx) => (
                       <div
                         key={idx}
-                        className="rounded-lg border border-slate-800 bg-[#04070d] p-2.5 text-xs"
+                        className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-[#04070d] p-2.5 text-xs"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-semibold text-cyan-300">{tc.tool}()</span>
-                          <span className="text-slate-500">{tc.latencyMs}ms</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono font-semibold text-cyan-300">
+                            {tc.tool}()
+                          </span>
+                          <span className="shrink-0 text-slate-500">{tc.latencyMs}ms</span>
                         </div>
-                        <div className="mt-1 font-mono text-[11px] text-slate-400">
+                        <div className="mt-1 break-all font-mono text-[11px] leading-relaxed text-slate-400">
                           in: {JSON.stringify(tc.input)}
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-emerald-300/90">
+                        <div className="mt-0.5 break-all font-mono text-[11px] leading-relaxed text-emerald-300/90">
                           out: {JSON.stringify(tc.output)}
                         </div>
                       </div>

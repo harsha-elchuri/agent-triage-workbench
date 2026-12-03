@@ -1,6 +1,7 @@
 "use client";
 
 import { History } from "lucide-react";
+import { GOLDEN_TICKETS } from "@/data/goldenDataset";
 import type { AuditHistoryScope, HistoryScope, TriageResult } from "@/lib/types";
 
 export function sliceAuditRuns(
@@ -15,7 +16,7 @@ export function sliceAuditRuns(
 export function getHistoryScopeLabel(scope: HistoryScope | AuditHistoryScope): string {
   switch (scope) {
     case "golden":
-      return "30-Case Golden Suite";
+      return `${GOLDEN_TICKETS.length}-Case Golden Suite`;
     case "last_1":
       return "Last Ticket";
     case "last_3":
@@ -44,7 +45,7 @@ export function HistoryScopeFilter({
     !includeGolden && scope === "golden" ? "full_history" : scope;
 
   const options: Array<{ id: HistoryScope; label: string; count?: number }> = [
-    ...(includeGolden ? [{ id: "golden" as const, label: "Golden Suite", count: 30 }] : []),
+    ...(includeGolden ? [{ id: "golden" as const, label: "Golden Suite", count: GOLDEN_TICKETS.length }] : []),
     { id: "last_1", label: "Last Ticket", count: Math.min(1, totalRuns) },
     { id: "last_3", label: "Last 3 Tickets", count: Math.min(3, totalRuns) },
     { id: "full_history", label: "Full History", count: totalRuns },
