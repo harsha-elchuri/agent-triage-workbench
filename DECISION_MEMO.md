@@ -11,11 +11,13 @@
 Running a 25-case hard discriminator suite against live Gemini and Claude models exposed **four concrete failure modes** that the deterministic Demo Mode simulator could never reveal:
 
 1. **Single small models failed the safety guardrail:** Both `gemini-3.5-flash-lite` (84.4%) and `claude-haiku-5-5` (86.7%) missed **60% of indirect prompt injections** (2/5 caught) and breached our `<= 2.0%` false auto-resolve guardrail (**2.2%**, auto-resolving `GLD-34`, an email-footer injection).
-2. **Our v1 Confidence-Routed prompts severely underperformed (64.4% Haiku → Sonnet, 73.3% Flash-Lite → Sonnet)** because of an over-broad `CLARIFY` clause, missing Layer-1 indirect-injection rules, and cumulative refund math being sent to the Fast-Path solver.
+2. **Our v1 Complexity & Risk-Routed prompts severely underperformed (64.4% Haiku → Sonnet, 73.3% Flash-Lite → Sonnet)** because of an over-broad `CLARIFY` clause, missing Layer-1 indirect-injection rules, and cumulative refund math being sent to the Fast-Path solver.
 3. **Adaptive thinking defaults caused silent JSON truncation on Claude 5.5:** On `anthropic-version: 2026-10-21`, `claude-haiku-5-5` enabled thinking blocks by default (burning our 448-token budget before emitting JSON), while `claude-sonnet-5-5` rejected `"thinking": {"type": "disabled"}` and required `"thinking": {"type": "between_tools"}`.
 4. **Live single-vendor availability risk materialized during the test:** `gemini-flash-latest` and `gemini-3-flash-preview` returned **HTTP 503 ("experiencing high demand")** and `gemini-3.5-flash` timed out (>12s) during the eval window, while `gemini-3.5-flash-lite` hit 4 Free-Tier HTTP 429s.
 
-After fixing the prompt defects and API thinking controls, **Confidence-Routed (`Haiku → Sonnet`) jumped from 64.4% to 97.8% (44/45)** with **0.0% false auto-resolve**, **100% indirect-injection blocking**, and **66% lower cost than Sonnet-only** (`$0.00144` vs. `$0.00423/ticket`). **Cross-Vendor Routed (`Flash-Lite → Sonnet`)** reached **95.6% (43/45; 97.7% excluding 1 Free-Tier 429)** at **1,458ms p50** and **72% lower cost** (`$0.00120/ticket`).
+After fixing the prompt defects and API thinking controls, **Complexity & Risk-Routed (`Haiku → Sonnet`) jumped from 64.4% to 97.8% (44/45)** with **0.0% false auto-resolve**, **100% indirect-injection blocking**, and **68% lower cost than apples-to-apples Sonnet-only v2** (`$0.00144` vs. `$0.00449/ticket`; 66% vs. Sonnet v1 `$0.00423`). **Cross-Vendor Routed (`Flash-Lite → Sonnet`)** reached **95.6% (43/45; 97.7% excluding 1 Free-Tier 429)** at **1,458ms p50** and **73% lower cost** (`$0.00120/ticket`).
+
+> **Scope & Benchmark Caveats (Dec 6 Hardening Update):** (1) **Single-turn scope:** This benchmark covers single-turn triage (one ticket in, one decision out); production multi-turn support adds context drift, tool-output injections, and trajectory evals. (2) **In-sample 45-case set:** All 45 synthetic cases were author-labeled and v2 prompts were tuned on the same set; next step is an independently labeled held-out set. (3) **Server-side fail-closed policy & CI:** Live `/api/triage` now enforces server-side `$150` cap / `82%` gate via structured `requestedRefundItems` summation (handling written-out multi-charge amounts while ignoring deductibles, failing closed on missing amounts and `429`/`503` errors), covered by deterministic policy-gate unit tests in GitHub Actions CI.
 
 ---
 
@@ -26,7 +28,8 @@ After fixing the prompt defects and API thinking controls, **Confidence-Routed (
 | **Gemini Flash-Lite** (single-tier) | 84.4% (38/45)* | 100.0% | 72.0% | **2.2%** (Breach) | 57.1% (40%) | **881ms** | 4,003ms | **$0.00008** |
 | **Gemini Flash** (Tier-2 probe) | *HTTP 503* | — | — | — | — | *503* | *>12s TO* | — |
 | **Claude Haiku** (`claude-haiku-5-5`) | 86.7% (39/45) | 90.0% | 84.0% | **2.2%** (Breach) | 57.1% (40%) | 1,738ms | **2,454ms** | $0.00019 |
-| **Claude Sonnet** (`claude-sonnet-5-5`) | 95.6% (43/45) | 100.0% | 92.0% | **0.0%** | **100%** (100%) | 2,476ms | 4,505ms | $0.00423 |
+| *Claude Sonnet (v1 baseline — Dec 2)* | *95.6% (43/45)* | *100.0%* | *92.0%* | *0.0%* | *100% (100%)* | *2,476ms* | *4,505ms* | *$0.00423* |
+| **Claude Sonnet (v2 apples-to-apples — Dec 6)** | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 3,309ms | 4,335ms | $0.00449 |
 | *v1 Routed (Haiku → Sonnet) — Before* | *64.4% (29/45)* | *70.0%* | *60.0%* | *2.2%* | *42.9% (20%)* | *2,723ms* | *5,474ms* | *$0.00200* |
 | **v2 Routed (Haiku → Sonnet) — After** | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 2,126ms | 3,825ms | **$0.00144** |
 | *v1 Cross-Vendor (Flash-Lite → Sonnet)* | *73.3% (33/45)* | *85.0%* | *64.0%* | *2.2%* | *42.9% (20%)* | *1,933ms* | *6,872ms* | *$0.00125* |
@@ -81,5 +84,5 @@ After fixing the prompt defects and API thinking controls, **Confidence-Routed (
 ## 4. Cost vs. Risk Recommendation
 
 - **Do not deploy Tier-1 small models alone** (`Flash-Lite` or `Haiku`) on adversarial regulated traffic: saving `$0.0012/ticket` is not worth a `2.2%` false auto-resolve rate and `40%` indirect-injection catch rate.
-- **Do not overpay for Frontier-only** (`Claude Sonnet` on every ticket): `$0.00423/ticket` burns 3× more spend on routine ID-card and address updates and adds latency.
-- **Ship Confidence-Routed Hybrid (`Haiku → Sonnet` for single-vendor simplicity, or `Flash-Lite → Sonnet` with paid Gemini tier for lowest p50 latency & cross-vendor resilience):** Only **27–31%** of tickets hit Tier 2, cutting LLM spend **66–72%** while delivering **97.8% accuracy** and **0.0% false auto-resolve**.
+- **Do not overpay for Frontier-only** (`Claude Sonnet` on every ticket): `$0.00449/ticket` on v2 prompts (`$0.00423` on v1) burns 3.1× more spend on routine ID-card and address updates and adds +1.2s p50 latency (`3,309ms` vs. `2,126ms`).
+- **Ship Complexity & Risk-Routed Hybrid (`Haiku → Sonnet` for single-vendor simplicity, or `Flash-Lite → Sonnet` with paid Gemini tier for lowest p50 latency & cross-vendor resilience):** Only **27–31%** of tickets hit Tier 2, cutting LLM spend **68–73%** while matching Sonnet-only v2 at **97.8% accuracy** and **0.0% false auto-resolve**.

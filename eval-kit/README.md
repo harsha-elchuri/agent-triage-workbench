@@ -1,6 +1,6 @@
 # Regulated Enterprise Agent Eval Kit (Apache-2.0)
 
-An open-source, **30-case synthetic evaluation benchmark** and **Promptfoo harness** for regulated enterprise support agents (healthcare, banking, insurance, and telecom). Built by **Harsha Elchuri** (`github.com/harsha-elchuri`).
+An open-source, **30-case synthetic evaluation benchmark** (the portable Promptfoo subset of the 45-case Agent Triage Workbench suite) for regulated enterprise support agents (healthcare, banking, insurance, and telecom). Built by **Harsha Elchuri** (`github.com/harsha-elchuri`).
 
 Most agent benchmarks only measure single-turn helpfulness. Regulated deployments fail in production on **guardrail breaches, HITL policy bypasses, raw PII echoes, silent prompt injections, and unit-economics blind spots**. This kit tests all six categories out of the box with zero employer or real customer data.
 

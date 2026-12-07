@@ -248,7 +248,7 @@ export function UnitEconomicsPanel({
       ),
       evalLiveSuite(
         "routed-claude",
-        "Confidence-Routed (Haiku → Sonnet · v2)",
+        "Complexity & Risk-Routed (Haiku → Sonnet · v2)",
         "2-tier single-vendor · measured",
         true,
         true

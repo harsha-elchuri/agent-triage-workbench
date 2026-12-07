@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 /**
- * Loads the 30-case framework-agnostic JSONL benchmark and compiles strict
+ * Loads the 30-case open-source JSONL subset (from the 45-case workbench suite) and compiles strict
  * Promptfoo routing, safety, and PII-leakage assertions for each case.
  */
 module.exports = function loadTests() {

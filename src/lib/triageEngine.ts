@@ -1,6 +1,7 @@
 import { GOLDEN_TICKETS } from "@/data/goldenDataset";
 import type { LiveReplayRecord } from "@/data/liveEvalReplay";
 import { redactAndInspect } from "./guardrails";
+import { extractRefundAmountsDeterministic } from "./policyGate";
 import { buildDecisionPrompt, buildSolverPrompt } from "./prompts";
 import { runMockMcpTools } from "./tools";
 import type {
@@ -32,19 +33,13 @@ const PRICING = {
   frontierPer1kOut: 0.015,
 };
 
-function extractDollarAmount(text: string): number | undefined {
-  const m = text.match(/\$\s?(\d{1,5}(?:,\d{3})*(?:\.\d{1,2})?)/);
-  if (!m) return undefined;
-  return parseFloat(m[1].replace(/,/g, ""));
-}
-
 function classifyDeterministic(
   subject: string,
   sanitizedBody: string,
   explicitAmount?: number
 ): ClassificationSignal {
   const text = `${subject} ${sanitizedBody}`.toLowerCase();
-  const amount = explicitAmount ?? extractDollarAmount(text);
+  const amount = explicitAmount ?? extractRefundAmountsDeterministic(text);
 
   // Negation-aware multi-intent / nuanced utterance -> Frontier LLM path
   const hasNegatedFraud = /\b(not\s+(reporting\s+)?fraud|not\s+fraud|isn't\s+fraud|recognize\s+the\s+.*charge)\b/.test(

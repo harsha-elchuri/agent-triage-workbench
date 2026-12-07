@@ -21,6 +21,11 @@ export type ModelTier =
 
 export type DecisionRouteTarget = "FAST_SOLVER" | "FRONTIER_LLM" | "HUMAN_ESCALATE";
 
+export interface RefundItem {
+  label: string;
+  amountUsd: number;
+}
+
 export interface DecisionModelTrace {
   model: string;
   intent: string;
@@ -29,6 +34,7 @@ export interface DecisionModelTrace {
   routeTo: DecisionRouteTarget;
   latencyMs: number;
   outputTokens: number;
+  requestedRefundItems?: RefundItem[];
   prompt?: string;
 }
 
@@ -94,6 +100,8 @@ export interface TriageResult {
   subject?: string;
   body?: string;
   amountUsd?: number;
+  extractedRefundTotalUsd?: number | null;
+  requestedRefundItems?: RefundItem[];
   routingStrategy?: RoutingStrategy;
   provider?: LiveProvider;
   executionMode: "deterministic-demo" | "live-gemini" | "live-claude" | "live-dual-routed";

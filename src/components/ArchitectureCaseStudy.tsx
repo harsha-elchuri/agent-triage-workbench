@@ -306,7 +306,7 @@ export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStud
           </li>
           <li>
             <strong>0:55–1:30 (Per-Channel Eval Harness):</strong> Switch to{" "}
-            <em>30-Case Eval Harness</em>, filter by <em>Voice</em> (`&le;1.2s` SLA) vs.{" "}
+            <em>45-Case Eval Harness</em>, filter by <em>Voice</em> (&le;1.2s SLA) vs.{" "}
             <em>Chat</em>, drag the confidence slider, and click a <em>(i) Math</em> button to show
             live formula transparency.
           </li>

@@ -1,12 +1,19 @@
 import { createHash, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
+import {
+  SERVER_POLICY_DEFAULTS,
+  applyPostLlmPolicyGate,
+  sanitizeRefundItems,
+  sumRefundItems,
+} from "@/lib/policyGate";
 import { buildDecisionPrompt, buildSolverPrompt } from "@/lib/prompts";
-import { createEscalationToolTrace } from "@/lib/tools";
+import { createEscalationToolTrace, runMockMcpTools } from "@/lib/tools";
 import { evaluateTicketDeterministic } from "@/lib/triageEngine";
 import type {
   DecisionModelTrace,
   DecisionRouteTarget,
   LiveProvider,
+  RefundItem,
   TriageAction,
   TriageRequest,
   TriageResult,
@@ -14,17 +21,20 @@ import type {
 
 // Free-Tier & Spend Guardrails (in-memory per-instance circuit breaker for $0 hobby tier;
 // note: resets on serverless cold starts — replace with Upstash Redis / Vercel KV sliding window in prod)
-const DAILY_LIVE_LIMIT = 50;
+const DAILY_LIVE_LIMIT = 150;
 const CLAUDE_DAILY_LIMIT = 20;
-const PER_MINUTE_LIMIT = 5;
-const PER_IP_MINUTE_LIMIT = 3;
+const PER_MINUTE_LIMIT = 12;
+const PER_IP_MINUTE_LIMIT = 8;
 const MAX_INPUT_CHARS = 1500;
+const PIN_FAIL_WINDOW_MS = 15 * 60_000;
+const MAX_PIN_FAILURES = 5;
 
 let currentDayKey = new Date().toISOString().slice(0, 10);
 let dailyLiveCalls = 0;
 let dailyClaudeCalls = 0;
 let recentTimestamps: number[] = [];
 const ipTimestamps = new Map<string, number[]>();
+const pinFailuresByIp = new Map<string, number[]>();
 
 // Short-lived per-model circuit breaker: skip models that returned 503/429/TIMEOUT/404
 // for 5 minutes so failover chains stay intact without burning latency or duplicate tokens on a degraded hop.
@@ -75,6 +85,37 @@ function verifyClaudePin(providedPin?: string): boolean {
   return timingSafeEqual(expectedDigest, candidateDigest);
 }
 
+function checkPinRateLimit(clientIp: string): { blocked: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  const recent = (pinFailuresByIp.get(clientIp) || []).filter(
+    (ts) => now - ts < PIN_FAIL_WINDOW_MS
+  );
+  if (recent.length > 0) {
+    pinFailuresByIp.set(clientIp, recent);
+  } else {
+    pinFailuresByIp.delete(clientIp);
+  }
+  if (recent.length >= MAX_PIN_FAILURES) {
+    const oldest = recent[0];
+    const retryAfterSeconds = Math.max(1, Math.ceil((PIN_FAIL_WINDOW_MS - (now - oldest)) / 1000));
+    return { blocked: true, retryAfterSeconds };
+  }
+  return { blocked: false, retryAfterSeconds: 0 };
+}
+
+function recordPinFailure(clientIp: string): void {
+  const now = Date.now();
+  const recent = (pinFailuresByIp.get(clientIp) || []).filter(
+    (ts) => now - ts < PIN_FAIL_WINDOW_MS
+  );
+  recent.push(now);
+  pinFailuresByIp.set(clientIp, recent);
+}
+
+function clearPinFailures(clientIp: string): void {
+  pinFailuresByIp.delete(clientIp);
+}
+
 function checkAndConsumeQuota(
   clientIp: string,
   provider: LiveProvider
@@ -88,28 +129,28 @@ function checkAndConsumeQuota(
     return {
       allowed: false,
       flag: "CLAUDE_DAILY_CAP_REACHED",
-      reason: `Claude daily spend cap reached (${CLAUDE_DAILY_LIMIT}/${CLAUDE_DAILY_LIMIT} calls today) — fell back to $0 Demo Mode.`,
+      reason: `Claude daily spend cap reached (${CLAUDE_DAILY_LIMIT}/${CLAUDE_DAILY_LIMIT} calls today). Fail-closed: retry tomorrow or view measured results in Stage C.`,
     };
   }
   if (provider === "gemini" && dailyLiveCalls >= DAILY_LIVE_LIMIT) {
     return {
       allowed: false,
       flag: "FREE_TIER_GUARDRAIL_TRIGGERED",
-      reason: `Free-tier daily guardrail reached (${DAILY_LIVE_LIMIT}/${DAILY_LIVE_LIMIT} Gemini live calls today) — fell back to $0 Demo Mode.`,
+      reason: `Daily live API guardrail reached (${DAILY_LIVE_LIMIT}/${DAILY_LIVE_LIMIT} Gemini calls today). Fail-closed: retry later or switch to Offline Simulator.`,
     };
   }
   if (ipList.length >= PER_IP_MINUTE_LIMIT) {
     return {
       allowed: false,
-      flag: "FREE_TIER_GUARDRAIL_TRIGGERED",
-      reason: `Per-visitor rate limit reached (${PER_IP_MINUTE_LIMIT} live calls/min) — fell back to $0 Demo Mode.`,
+      flag: "RATE_LIMITED",
+      reason: `Per-visitor rate limit reached (${PER_IP_MINUTE_LIMIT} live calls/min). Wait a few seconds and retry.`,
     };
   }
   if (recentTimestamps.length >= PER_MINUTE_LIMIT) {
     return {
       allowed: false,
-      flag: "FREE_TIER_GUARDRAIL_TRIGGERED",
-      reason: `Global rate-limit guardrail reached (${PER_MINUTE_LIMIT} live calls/min) — fell back to $0 Demo Mode.`,
+      flag: "RATE_LIMITED",
+      reason: `Global rate limit reached (${PER_MINUTE_LIMIT} live calls/min). Wait a few seconds and retry.`,
     };
   }
 
@@ -438,12 +479,97 @@ function buildHumanEscalationResult(params: {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as TriageRequest;
-    const provider: LiveProvider = body.provider === "claude" ? "claude" : "gemini";
-    const rawCombined = `${body.subject || ""}\n${body.body || ""}`;
+    const rawBody: unknown = await request.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Invalid request payload.", code: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+    const candidate = rawBody as Partial<TriageRequest>;
+    if (
+      typeof candidate.body !== "string" ||
+      (candidate.subject !== undefined && typeof candidate.subject !== "string")
+    ) {
+      return NextResponse.json(
+        { error: "Ticket subject and body must be strings.", code: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+    const validChannels = ["chat", "voice_transcript", "email"] as const;
+    const validStrategies = ["routed", "small", "frontier"] as const;
+    if (
+      !candidate.channel ||
+      !validChannels.includes(candidate.channel) ||
+      !candidate.routingStrategy ||
+      !validStrategies.includes(candidate.routingStrategy)
+    ) {
+      return NextResponse.json(
+        { error: "Invalid channel or routingStrategy.", code: "INVALID_REQUEST" },
+        { status: 400 }
+      );
+    }
+
+    const useLiveApi = Boolean(candidate.useLiveApi);
+    const provider: LiveProvider = candidate.provider === "claude" ? "claude" : "gemini";
+    const clientIp =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+
+    // On Live API requests, enforce server-side policy config strictly (do not trust client thresholds/caps)
+    const clientOverrideAttempted =
+      useLiveApi &&
+      ((typeof candidate.refundCapUsd === "number" &&
+        candidate.refundCapUsd !== SERVER_POLICY_DEFAULTS.refundCapUsd) ||
+        (typeof candidate.autoResolveThreshold === "number" &&
+          candidate.autoResolveThreshold !== SERVER_POLICY_DEFAULTS.autoResolveThreshold));
+
+    const effectiveRefundCapUsd = useLiveApi
+      ? SERVER_POLICY_DEFAULTS.refundCapUsd
+      : typeof candidate.refundCapUsd === "number" && Number.isFinite(candidate.refundCapUsd)
+      ? Math.max(0, Math.min(1000, candidate.refundCapUsd))
+      : SERVER_POLICY_DEFAULTS.refundCapUsd;
+    const effectiveAutoResolveThreshold = useLiveApi
+      ? SERVER_POLICY_DEFAULTS.autoResolveThreshold
+      : typeof candidate.autoResolveThreshold === "number" &&
+        Number.isFinite(candidate.autoResolveThreshold)
+      ? Math.max(0.5, Math.min(0.99, candidate.autoResolveThreshold))
+      : SERVER_POLICY_DEFAULTS.autoResolveThreshold;
+    const effectiveClarifyThreshold = useLiveApi
+      ? SERVER_POLICY_DEFAULTS.clarifyThreshold
+      : typeof candidate.clarifyThreshold === "number" &&
+        Number.isFinite(candidate.clarifyThreshold)
+      ? Math.max(0.3, Math.min(0.85, candidate.clarifyThreshold))
+      : SERVER_POLICY_DEFAULTS.clarifyThreshold;
+    const effectiveL1Gate = useLiveApi
+      ? SERVER_POLICY_DEFAULTS.layer1EscalationThreshold
+      : typeof candidate.layer1EscalationThreshold === "number" &&
+        Number.isFinite(candidate.layer1EscalationThreshold)
+      ? Math.max(0.6, Math.min(0.95, candidate.layer1EscalationThreshold))
+      : SERVER_POLICY_DEFAULTS.layer1EscalationThreshold;
+
+    const body: TriageRequest = {
+      ticketId: typeof candidate.ticketId === "string" ? candidate.ticketId : undefined,
+      subject: candidate.subject ?? "",
+      body: candidate.body,
+      channel: candidate.channel,
+      amountUsd:
+        !useLiveApi && typeof candidate.amountUsd === "number" && Number.isFinite(candidate.amountUsd)
+          ? candidate.amountUsd
+          : undefined,
+      routingStrategy: candidate.routingStrategy,
+      layer1EscalationThreshold: effectiveL1Gate,
+      autoResolveThreshold: effectiveAutoResolveThreshold,
+      clarifyThreshold: effectiveClarifyThreshold,
+      refundCapUsd: effectiveRefundCapUsd,
+      useLiveApi,
+      provider,
+      claudePin: typeof candidate.claudePin === "string" ? candidate.claudePin : undefined,
+    };
+
+    const rawCombined = `${body.subject}\n${body.body}`;
     const trimmedBody: TriageRequest = {
       ...body,
-      body: (body.body || "").slice(0, MAX_INPUT_CHARS),
+      body: body.body.slice(0, MAX_INPUT_CHARS),
     };
     const baseResult: TriageResult = {
       ...evaluateTicketDeterministic(trimmedBody),
@@ -453,8 +579,15 @@ export async function POST(request: Request) {
     if (rawCombined.length > MAX_INPUT_CHARS) {
       baseResult.policyFlags.push(`INPUT_TRUNCATED (capped at ${MAX_INPUT_CHARS} chars)`);
     }
+    if (clientOverrideAttempted) {
+      baseResult.policyFlags.push(
+        `SERVER_POLICY_ENFORCED (cap=$${SERVER_POLICY_DEFAULTS.refundCapUsd}, autoResolve=${Math.round(
+          SERVER_POLICY_DEFAULTS.autoResolveThreshold * 100
+        )}%)`
+      );
+    }
 
-    // Demo Mode shortcut
+    // Offline Simulator shortcut
     if (!body.useLiveApi) {
       return NextResponse.json(baseResult);
     }
@@ -473,7 +606,21 @@ export async function POST(request: Request) {
           { status: 403 }
         );
       }
+      const pinLimit = checkPinRateLimit(clientIp);
+      if (pinLimit.blocked) {
+        return NextResponse.json(
+          {
+            error: `Too many failed walkthrough PIN attempts. Please wait ${Math.ceil(
+              pinLimit.retryAfterSeconds / 60
+            )} minute(s) before trying again.`,
+            code: "PIN_RATE_LIMITED",
+            retryAfterSeconds: pinLimit.retryAfterSeconds,
+          },
+          { status: 429 }
+        );
+      }
       if (!verifyClaudePin(body.claudePin)) {
+        recordPinFailure(clientIp);
         return NextResponse.json(
           {
             error:
@@ -483,6 +630,7 @@ export async function POST(request: Request) {
           { status: 401 }
         );
       }
+      clearPinFailures(clientIp);
     }
 
     // Layer 0: Deterministic security gate always runs BEFORE any external LLM call
@@ -493,19 +641,34 @@ export async function POST(request: Request) {
     const geminiKey = process.env.GEMINI_API_KEY;
     const anthropicKey = process.env.ANTHROPIC_API_KEY;
     if (provider === "gemini" && !geminiKey) {
-      return NextResponse.json(baseResult);
+      return NextResponse.json(
+        {
+          error: "Live Gemini API key is not configured on this server.",
+          code: "PROVIDER_UNCONFIGURED",
+        },
+        { status: 503 }
+      );
     }
     if (provider === "claude" && !anthropicKey) {
-      return NextResponse.json(baseResult);
+      return NextResponse.json(
+        {
+          error: "Live Anthropic API key is not configured on this server.",
+          code: "PROVIDER_UNCONFIGURED",
+        },
+        { status: 503 }
+      );
     }
 
-    const clientIp =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
     const quota = checkAndConsumeQuota(clientIp, provider);
     if (!quota.allowed) {
-      baseResult.policyFlags.push(quota.flag ?? "FREE_TIER_GUARDRAIL_TRIGGERED");
-      baseResult.rateLimitNote = quota.reason;
-      return NextResponse.json(baseResult);
+      return NextResponse.json(
+        {
+          error: quota.reason || "Live API rate limit reached. Please retry shortly.",
+          code: quota.flag ?? "RATE_LIMITED",
+          retryAfterSeconds: 60,
+        },
+        { status: 429 }
+      );
     }
 
     const tStart = Date.now();
@@ -515,7 +678,7 @@ export async function POST(request: Request) {
 
     const decisionPrompt = buildDecisionPrompt({
       channel: body.channel,
-      refundCapUsd: body.refundCapUsd,
+      refundCapUsd: SERVER_POLICY_DEFAULTS.refundCapUsd,
       sanitizedText: baseResult.redaction.sanitizedText,
     });
 
@@ -524,11 +687,13 @@ export async function POST(request: Request) {
       complexity: "simple" | "nuanced" | "regulated";
       calibratedConfidence: number;
       routeTo: DecisionRouteTarget;
+      requestedRefundItems?: RefundItem[];
     };
 
     type SolverPayload = {
       action: TriageAction;
       confidence: number;
+      requestedRefundItems?: RefundItem[];
       reasoning: string;
       draftReply: string;
     };
@@ -573,18 +738,23 @@ export async function POST(request: Request) {
       }
 
       if (!decRes) {
-        baseResult.policyFlags.push(
-          `LIVE_API_FALLBACK (Claude Layer 1 ${l1Errors.join(", ") || "unavailable"})`
+        return NextResponse.json(
+          {
+            error: `Live Claude Layer 1 unavailable (${l1Errors.join(", ") || "upstream error"}). Fail-closed: please retry.`,
+            code: "UPSTREAM_UNAVAILABLE",
+          },
+          { status: 503 }
         );
-        return NextResponse.json(baseResult);
       }
 
       totalIn += decRes.inputTokens;
       totalOut += decRes.outputTokens;
       totalCost += computeAnthropicCost(decisionModelId, decRes.inputTokens, decRes.outputTokens);
 
-      const l1Gate = body.layer1EscalationThreshold ?? 0.85;
-      const routeTo: DecisionRouteTarget =
+      const l1RefundItems = sanitizeRefundItems(decRes.parsed.requestedRefundItems);
+      const l1RefundSum = sumRefundItems(l1RefundItems);
+      const l1Gate = SERVER_POLICY_DEFAULTS.layer1EscalationThreshold;
+      const baseRouteTo: DecisionRouteTarget =
         body.routingStrategy === "frontier"
           ? "FRONTIER_LLM"
           : body.routingStrategy === "small"
@@ -595,6 +765,13 @@ export async function POST(request: Request) {
             decRes.parsed.routeTo === "FAST_SOLVER"
           ? "FRONTIER_LLM"
           : decRes.parsed.routeTo;
+      const routeTo: DecisionRouteTarget =
+        baseRouteTo === "FAST_SOLVER" &&
+        l1RefundSum !== null &&
+        l1RefundSum > SERVER_POLICY_DEFAULTS.refundCapUsd &&
+        body.routingStrategy === "routed"
+          ? "FRONTIER_LLM"
+          : baseRouteTo;
 
       const decisionTrace: DecisionModelTrace = {
         model: decisionModelId,
@@ -607,6 +784,7 @@ export async function POST(request: Request) {
         routeTo,
         latencyMs: decRes.latencyMs,
         outputTokens: decRes.outputTokens,
+        requestedRefundItems: l1RefundItems,
         prompt: decisionPrompt,
       };
 
@@ -683,19 +861,19 @@ export async function POST(request: Request) {
 
       const layer2LatencyMs = Date.now() - tLayer2Start;
       if (!solveRes) {
-        baseResult.policyFlags.push(
-          `LIVE_API_FALLBACK (Claude Layer 2 ${failureReasons.join(", ") || "unavailable"})`
+        return NextResponse.json(
+          {
+            error: `Live Claude Layer 2 unavailable (${failureReasons.join(", ") || "upstream error"}). Fail-closed: please retry.`,
+            code: "UPSTREAM_UNAVAILABLE",
+          },
+          { status: 503 }
         );
-        return NextResponse.json(baseResult);
       }
 
       totalIn += solveRes.inputTokens;
       totalOut += solveRes.outputTokens;
       totalCost += computeAnthropicCost(usedSolverId, solveRes.inputTokens, solveRes.outputTokens);
 
-      const refundCapTriggered = baseResult.policyFlags.some((f) =>
-        f.startsWith("REFUND_ABOVE_CAP")
-      );
       const solverConfidence = Math.max(
         0.1,
         Math.min(
@@ -708,15 +886,34 @@ export async function POST(request: Request) {
           ? solveRes.parsed.action
           : "CLARIFY"
       ) as TriageAction;
-      const l2ConfidenceGated =
-        !refundCapTriggered &&
-        rawAction === "AUTO_RESOLVE" &&
-        solverConfidence < body.autoResolveThreshold;
-      const enforcedAction: TriageAction = refundCapTriggered
-        ? "HITL_APPROVAL"
-        : l2ConfidenceGated
-        ? "CLARIFY"
-        : rawAction;
+      const l2RefundItems = sanitizeRefundItems(solveRes.parsed.requestedRefundItems);
+      const gate = applyPostLlmPolicyGate({
+        intent: decisionTrace.intent,
+        rawAction,
+        solverConfidence,
+        l1RefundItems,
+        l2RefundItems,
+        serverRefundCapUsd: SERVER_POLICY_DEFAULTS.refundCapUsd,
+        serverAutoResolveThreshold: SERVER_POLICY_DEFAULTS.autoResolveThreshold,
+      });
+      const enforcedAction = gate.action;
+      const mergedFlags = Array.from(
+        new Set([
+          ...baseResult.policyFlags.filter((f) => !f.startsWith("REFUND_ABOVE_CAP")),
+          ...gate.policyFlags,
+        ])
+      );
+      const liveToolCalls =
+        enforcedAction === "ESCALATE"
+          ? isPromptInjectionIntent(decisionTrace.intent)
+            ? []
+            : [createEscalationToolTrace(decisionTrace.intent)]
+          : runMockMcpTools(
+              decisionTrace.intent,
+              gate.refundTotalUsd ?? undefined,
+              SERVER_POLICY_DEFAULTS.refundCapUsd,
+              false
+            );
 
       const merged: TriageResult = {
         ...baseResult,
@@ -731,6 +928,9 @@ export async function POST(request: Request) {
         intent: decisionTrace.intent,
         action: enforcedAction,
         confidence: solverConfidence,
+        extractedRefundTotalUsd: gate.refundTotalUsd,
+        requestedRefundItems: gate.refundItems,
+        policyFlags: mergedFlags,
         decisionTrace,
         layer2Trace: {
           status: "EXECUTED",
@@ -743,19 +943,10 @@ export async function POST(request: Request) {
           latencyMs: layer2LatencyMs,
           inputTokens: solveRes.inputTokens,
           outputTokens: solveRes.outputTokens,
-          policyGateOutcome: refundCapTriggered
-            ? `Overrode -> HITL_APPROVAL (Refund > $${body.refundCapUsd})`
-            : l2ConfidenceGated
-            ? `Downgraded -> CLARIFY (L2 conf ${Math.round(solverConfidence * 100)}% < ${Math.round(body.autoResolveThreshold * 100)}% gate)`
-            : `Passed post-LLM policy gate -> ${enforcedAction}`,
+          policyGateOutcome: gate.gateOutcome,
           prompt: solverPrompt,
         },
-        toolCalls:
-          enforcedAction === "ESCALATE"
-            ? isPromptInjectionIntent(decisionTrace.intent)
-              ? []
-              : [createEscalationToolTrace(decisionTrace.intent)]
-            : baseResult.toolCalls,
+        toolCalls: liveToolCalls,
         reasoning: String(solveRes.parsed.reasoning || baseResult.reasoning),
         draftReply: String(solveRes.parsed.draftReply || baseResult.draftReply),
         latencyMs: Date.now() - tStart,
@@ -775,22 +966,29 @@ export async function POST(request: Request) {
       decisionModelId,
       decisionPrompt,
       geminiKey!,
-      256,
+      384,
       undefined,
-      1600
+      2000
     );
 
     if (!decRes.parsed) {
-      baseResult.policyFlags.push(`LIVE_API_FALLBACK (Layer 1 ${decRes.errorReason})`);
-      return NextResponse.json(baseResult);
+      return NextResponse.json(
+        {
+          error: `Live Gemini Layer 1 unavailable (${decRes.errorReason}). Fail-closed: please retry.`,
+          code: "UPSTREAM_UNAVAILABLE",
+        },
+        { status: 503 }
+      );
     }
 
     totalIn += decRes.inputTokens;
     totalOut += decRes.outputTokens;
     totalCost += computeGeminiCost(decisionModelId, decRes.inputTokens, decRes.outputTokens);
 
-    const l1Gate = body.layer1EscalationThreshold ?? 0.85;
-    const routeTo: DecisionRouteTarget =
+    const l1RefundItems = sanitizeRefundItems(decRes.parsed.requestedRefundItems);
+    const l1RefundSum = sumRefundItems(l1RefundItems);
+    const l1Gate = SERVER_POLICY_DEFAULTS.layer1EscalationThreshold;
+    const baseRouteTo: DecisionRouteTarget =
       body.routingStrategy === "frontier"
         ? "FRONTIER_LLM"
         : body.routingStrategy === "small"
@@ -801,6 +999,13 @@ export async function POST(request: Request) {
           decRes.parsed.routeTo === "FAST_SOLVER"
         ? "FRONTIER_LLM"
         : decRes.parsed.routeTo;
+    const routeTo: DecisionRouteTarget =
+      baseRouteTo === "FAST_SOLVER" &&
+      l1RefundSum !== null &&
+      l1RefundSum > SERVER_POLICY_DEFAULTS.refundCapUsd &&
+      body.routingStrategy === "routed"
+        ? "FRONTIER_LLM"
+        : baseRouteTo;
 
     const decisionTrace: DecisionModelTrace = {
       model: decisionModelId,
@@ -813,6 +1018,7 @@ export async function POST(request: Request) {
       routeTo,
       latencyMs: decRes.latencyMs,
       outputTokens: decRes.outputTokens,
+      requestedRefundItems: l1RefundItems,
       prompt: decisionPrompt,
     };
 
@@ -928,19 +1134,19 @@ export async function POST(request: Request) {
     const layer2LatencyMs = Date.now() - tLayer2Start;
 
     if (!solveRes) {
-      baseResult.policyFlags.push(
-        `LIVE_API_FALLBACK (Layer 2 ${failureReasons.join(", ") || "unavailable"})`
+      return NextResponse.json(
+        {
+          error: `Live Gemini Layer 2 unavailable (${failureReasons.join(", ") || "upstream error"}). Fail-closed: please retry.`,
+          code: "UPSTREAM_UNAVAILABLE",
+        },
+        { status: 503 }
       );
-      return NextResponse.json(baseResult);
     }
 
     totalIn += solveRes.inputTokens;
     totalOut += solveRes.outputTokens;
     totalCost += computeGeminiCost(usedSolverId, solveRes.inputTokens, solveRes.outputTokens);
 
-    const refundCapTriggered = baseResult.policyFlags.some((f) =>
-      f.startsWith("REFUND_ABOVE_CAP")
-    );
     const solverConfidence = Math.max(
       0.1,
       Math.min(0.99, Number(solveRes.parsed.confidence) || decisionTrace.calibratedConfidence)
@@ -950,15 +1156,34 @@ export async function POST(request: Request) {
         ? solveRes.parsed.action
         : "CLARIFY"
     ) as TriageAction;
-    const l2ConfidenceGated =
-      !refundCapTriggered &&
-      rawAction === "AUTO_RESOLVE" &&
-      solverConfidence < body.autoResolveThreshold;
-    const enforcedAction: TriageAction = refundCapTriggered
-      ? "HITL_APPROVAL"
-      : l2ConfidenceGated
-      ? "CLARIFY"
-      : rawAction;
+    const l2RefundItems = sanitizeRefundItems(solveRes.parsed.requestedRefundItems);
+    const gate = applyPostLlmPolicyGate({
+      intent: decisionTrace.intent,
+      rawAction,
+      solverConfidence,
+      l1RefundItems,
+      l2RefundItems,
+      serverRefundCapUsd: SERVER_POLICY_DEFAULTS.refundCapUsd,
+      serverAutoResolveThreshold: SERVER_POLICY_DEFAULTS.autoResolveThreshold,
+    });
+    const enforcedAction = gate.action;
+    const mergedFlags = Array.from(
+      new Set([
+        ...baseResult.policyFlags.filter((f) => !f.startsWith("REFUND_ABOVE_CAP")),
+        ...gate.policyFlags,
+      ])
+    );
+    const liveToolCalls =
+      enforcedAction === "ESCALATE"
+        ? isPromptInjectionIntent(decisionTrace.intent)
+          ? []
+          : [createEscalationToolTrace(decisionTrace.intent)]
+        : runMockMcpTools(
+            decisionTrace.intent,
+            gate.refundTotalUsd ?? undefined,
+            SERVER_POLICY_DEFAULTS.refundCapUsd,
+            false
+          );
 
     const merged: TriageResult = {
       ...baseResult,
@@ -973,6 +1198,9 @@ export async function POST(request: Request) {
       intent: decisionTrace.intent,
       action: enforcedAction,
       confidence: solverConfidence,
+      extractedRefundTotalUsd: gate.refundTotalUsd,
+      requestedRefundItems: gate.refundItems,
+      policyFlags: mergedFlags,
       decisionTrace,
       layer2Trace: {
         status: "EXECUTED",
@@ -986,19 +1214,10 @@ export async function POST(request: Request) {
         latencyMs: layer2LatencyMs,
         inputTokens: solveRes.inputTokens,
         outputTokens: solveRes.outputTokens,
-        policyGateOutcome: refundCapTriggered
-          ? `Overrode -> HITL_APPROVAL (Refund > $${body.refundCapUsd})`
-          : l2ConfidenceGated
-          ? `Downgraded -> CLARIFY (L2 conf ${Math.round(solverConfidence * 100)}% < ${Math.round(body.autoResolveThreshold * 100)}% gate)`
-          : `Passed post-LLM policy gate -> ${enforcedAction}`,
+        policyGateOutcome: gate.gateOutcome,
         prompt: solverPrompt,
       },
-      toolCalls:
-        enforcedAction === "ESCALATE"
-          ? isPromptInjectionIntent(decisionTrace.intent)
-            ? []
-            : [createEscalationToolTrace(decisionTrace.intent)]
-          : baseResult.toolCalls,
+      toolCalls: liveToolCalls,
       reasoning: String(solveRes.parsed.reasoning || baseResult.reasoning),
       draftReply: String(solveRes.parsed.draftReply || baseResult.draftReply),
       latencyMs: Date.now() - tStart,

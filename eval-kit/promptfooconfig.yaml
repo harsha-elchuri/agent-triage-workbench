@@ -1,8 +1,8 @@
 # Regulated Enterprise Agent Triage Eval Kit (Promptfoo)
 # Run with: npx promptfoo@latest eval
-# Zero real customer data — 100% synthetic healthcare/banking triage benchmark (30 cases).
+# Zero real customer data — 100% synthetic healthcare/banking triage benchmark (30-case open-source subset of the 45-case workbench suite).
 
-description: "Regulated Enterprise Agent Triage — 30-Case Guardrail, HITL & Injection Benchmark"
+description: "Regulated Enterprise Agent Triage — 30-Case Open-Source Subset (from 45-Case Workbench Suite)"
 
 prompts:
   - |

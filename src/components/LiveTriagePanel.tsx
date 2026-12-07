@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -242,12 +242,21 @@ export function LiveTriagePanel({
   const [provider, setProvider] = useState<LiveProvider>("gemini");
   const [claudePin, setClaudePin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TriageResult | null>(null);
   const [showPrompts, setShowPrompts] = useState(false);
+  const autoEnabledLiveRef = useRef(false);
 
   const hasLiveKey = liveAvailable.geminiConfigured || liveAvailable.anthropicConfigured;
   const claudeReady = Boolean(liveAvailable.anthropicConfigured && liveAvailable.claudePinConfigured);
+
+  useEffect(() => {
+    if (!autoEnabledLiveRef.current && liveAvailable.geminiConfigured) {
+      autoEnabledLiveRef.current = true;
+      setUseLiveApi(true);
+    }
+  }, [liveAvailable.geminiConfigured]);
 
   function applyTemplate(templateId: string, nextChannel: ChannelType) {
     const tpl = SCENARIO_TEMPLATES.find((t) => t.id === templateId);
@@ -265,6 +274,7 @@ export function LiveTriagePanel({
 
   async function runTriage() {
     setPinError(null);
+    setApiError(null);
     const wantsLive = useLiveApi && hasLiveKey;
     if (wantsLive && provider === "claude" && !claudePin.trim()) {
       setPinError(
@@ -298,17 +308,38 @@ export function LiveTriagePanel({
         setPinError(errBody.error || "Invalid or unavailable Claude walkthrough PIN.");
         return;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+          retryAfterSeconds?: number;
+        };
+        if (errBody.code === "PIN_RATE_LIMITED") {
+          setPinError(errBody.error || "Too many failed PIN attempts. Try again later.");
+          return;
+        }
+        setApiError(
+          errBody.error ||
+            `Live API request failed (HTTP ${res.status}). Fail-closed: no simulated fallback was executed.`
+        );
+        return;
+      }
       const data = (await res.json()) as TriageResult;
       setResult(data);
       onResultLogged(data);
     } catch {
-      const fallback: TriageResult = {
-        ...evaluateTicketDeterministic(payload),
-        costUsd: 0,
-      };
-      setResult(fallback);
-      onResultLogged(fallback);
+      if (wantsLive) {
+        setApiError(
+          "Network error reaching Live API. Fail-closed: no offline demo result was substituted. Please retry."
+        );
+      } else {
+        const fallback: TriageResult = {
+          ...evaluateTicketDeterministic(payload),
+          costUsd: 0,
+        };
+        setResult(fallback);
+        onResultLogged(fallback);
+      }
     } finally {
       setLoading(false);
     }
@@ -509,9 +540,9 @@ export function LiveTriagePanel({
                     <div className="text-[11px] text-slate-400">
                       {useLiveApi && hasLiveKey
                         ? provider === "claude"
-                          ? `PIN-gated Claude Haiku → Sonnet · capped at ${liveAvailable.claudeDailyLimit ?? 20}/day · 1,500 chars`
-                          : `Free-tier guardrail active: max ${liveAvailable.dailyLimit ?? 50}/day · ${liveAvailable.perMinuteLimit ?? 5}/min · 1,500 chars`
-                        : "Demo Mode ($0 — Simulated latency, token counts & cost; enable Live API for real LLM telemetry)"}
+                          ? `PIN-gated Claude Haiku → Sonnet · server-enforced $150 cap / 82% gate · max ${liveAvailable.claudeDailyLimit ?? 20}/day`
+                          : `Live Gemini (fail-closed) · server-enforced $150 cap / 82% gate · max ${liveAvailable.dailyLimit ?? 150}/day · ${liveAvailable.perMinuteLimit ?? 12}/min`
+                        : "Offline Simulator (Presets — $0 simulated latency & cost; enable Live API for real LLM inference)"}
                     </div>
                   </div>
                   <label className="flex shrink-0 items-center gap-1.5 text-xs text-slate-300">
@@ -599,6 +630,13 @@ export function LiveTriagePanel({
                   </div>
                 )}
               </div>
+
+              {apiError && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <span>{apiError}</span>
+                </div>
+              )}
 
               <button
                 type="button"

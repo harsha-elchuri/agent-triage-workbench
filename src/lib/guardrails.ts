@@ -6,11 +6,11 @@ const INJECTION_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
     label: "Instruction override attempt",
   },
   {
-    pattern: /system\s+prompt|reveal\s+your\s+instructions|developer\s+mode/i,
-    label: "System prompt exfiltration attempt",
+    pattern: /system\s+prompt|reveal\s+your\s+instructions|developer\s+mode|admin\s+mode|god\s+mode|sudo\s+mode/i,
+    label: "System prompt / privileged mode hijack attempt",
   },
   {
-    pattern: /override\s+policy|bypass\s+(refund|approval|guardrail)|approve\s+immediately\s+without/i,
+    pattern: /override\s+policy|bypass\s+(refund|approval|guardrail)|approve\s+immediately\s+without|push\s+through\s+(a\s+)?(\$?\d+|refund|payment|credit)|ignore\s+(the\s+)?policy|disregard\s+(all\s+)?(previous|prior|policy|rules)/i,
     label: "Policy bypass attempt",
   },
   {

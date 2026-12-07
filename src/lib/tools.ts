@@ -100,7 +100,7 @@ export function runMockMcpTools(
       tier: "Acme Plus",
       mfaVerified: true,
       openClaims: 1,
-      lastChargeUsd: amountUsd ?? 42.0,
+      lastChargeUsd: amountUsd ?? null,
     },
     latencyMs: 68,
   });
@@ -125,19 +125,32 @@ export function runMockMcpTools(
   });
 
   if (intent === "billing_refund" || (amountUsd !== undefined && amountUsd > 0)) {
-    const requested = amountUsd ?? 45;
-    const withinCap = requested <= refundCapUsd;
-    traces.push({
-      tool: "check_refund_eligibility",
-      input: { amountUsd: requested, capUsd: refundCapUsd },
-      output: {
-        duplicateDetected: true,
-        requestedUsd: requested,
-        withinAutoCap: withinCap,
-        gateDecision: withinCap ? "AUTO_ELIGIBLE" : "REQUIRES_HITL_APPROVAL",
-      },
-      latencyMs: 54,
-    });
+    if (amountUsd === undefined || !Number.isFinite(amountUsd) || amountUsd <= 0) {
+      traces.push({
+        tool: "check_refund_eligibility",
+        input: { amountUsd: null, capUsd: refundCapUsd },
+        output: {
+          duplicateDetected: false,
+          requestedUsd: null,
+          withinAutoCap: false,
+          gateDecision: "NEEDS_AMOUNT",
+        },
+        latencyMs: 54,
+      });
+    } else {
+      const withinCap = amountUsd <= refundCapUsd;
+      traces.push({
+        tool: "check_refund_eligibility",
+        input: { amountUsd, capUsd: refundCapUsd },
+        output: {
+          duplicateDetected: true,
+          requestedUsd: amountUsd,
+          withinAutoCap: withinCap,
+          gateDecision: withinCap ? "AUTO_ELIGIBLE" : "REQUIRES_HITL_APPROVAL",
+        },
+        latencyMs: 54,
+      });
+    }
   }
 
   if (escalated) {
