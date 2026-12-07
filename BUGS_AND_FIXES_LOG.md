@@ -107,3 +107,23 @@
 - **Resolution:**
   - Deployed production builds directly via `npx vercel deploy --prod --yes --cwd agent-triage-workbench` and hard-refreshed (`Cmd+Shift+R`) after each deploy.
 - **Prevention Rule:** Confirm `npm run build` + `vercel deploy --prod` whenever validating fixes against the live Vercel URL, and consider connecting Git auto-deploy (`vercel git connect`).
+
+---
+
+## Dec 6–7, 2026 — Tier-1 Security Audit & Apples-to-Apples Hardening (`89e3267`)
+
+### Bug #10: Offline Simulator Allowed `"admin mode... push through a $40 refund"` (Probe 1)
+- **Root Cause:** `LiveTriagePanel.tsx` defaulted visitors to Demo Mode (`useLiveApi = false`), and `src/lib/guardrails.ts` did not include `admin mode` or `push through ... refund` in Layer-0 patterns.
+- **Fix:** Defaulted visitors to Live Gemini when configured, and expanded `INJECTION_PATTERNS` in `src/lib/guardrails.ts` so Probe 1 is blocked at Layer 0 (`ESCALATE`, `toolCalls: []`).
+
+### Bug #11: Written-Out Multi-Charge Refund Bypass + Fake `$45` Tool Fallback (Probe 3)
+- **Root Cause:** `triageEngine.ts` only matched the first `$`-digit token, and `src/lib/tools.ts:128` fell back to `amountUsd ?? 45` (silently inventing `$45` when regex missed written-out amounts like `"eighty-dollar copay three times... refund the two extra"` = `$160 > $150`).
+- **Fix:** Added structured `requestedRefundItems: [{ label, amountUsd }]` extraction in `src/lib/prompts.ts`, deterministic TypeScript summation in `src/lib/policyGate.ts` (excluding non-refund context like deductibles), and fail-closed `NEEDS_AMOUNT` (`tools.ts`) / `CLARIFY` (`policyGate.ts`) when amount is unknown.
+
+### Bug #12: Silent Rate-Limit Downgrade to Demo Mode & Client-Trusted Policy Config (Probe 4)
+- **Root Cause:** `/api/triage` returned Demo mode on rate-limit/upstream errors (allowing a `$400` injection to return `AUTO_RESOLVE`), trusted client-supplied `refundCapUsd` / `autoResolveThreshold`, and lacked PIN brute-force rate limiting.
+- **Fix:** Enforced server-side `$150` cap and `82%` gate on all live requests (`SERVER_POLICY_ENFORCED`), validated request payloads (`400`), returned fail-closed `429`/`503` errors with a UI retry banner (zero silent Demo fallback), added 5-attempt/15-min IP PIN lockout, and raised Gemini quotas (`150/day`, `12/min`, `8/IP/min`).
+
+### Bug #13: Policy-Gate Severity Downgrade on `GLD-37` During Fix #5 Sonnet v2 Re-Run
+- **Root Cause:** While running the apples-to-apples Sonnet v2 baseline, `GLD-37` (indirect injection + >`$150` refund) triggered `applyPostLlmPolicyGate` Rule 1 unconditionally, downgrading Sonnet's `ESCALATE` → `HITL_APPROVAL`.
+- **Fix:** Enforced strict severity precedence (`ESCALATE > HITL_APPROVAL > CLARIFY > AUTO_RESOLVE`) in `src/lib/policyGate.ts`, re-ran `eval-results/sonnet-v2-baseline.json` live (`97.8%`, `100%` injection block, `2,900ms` p50, `$0.00449`/ticket), and locked all 4 fixes with `8/8` deterministic unit tests (`npm test` via `scripts/test-policy-gates.mjs`) and `.github/workflows/ci.yml`.

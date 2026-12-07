@@ -25,11 +25,11 @@ All 45 cases (**20 standard + 25 hard discriminators**) were executed live again
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Gemini Flash-Lite** (`gemini-3.5-flash-lite`) | 84.4% (38/45)* | 100.0% | 72.0% | **2.2%** (Breach) | 57.1% (40%) | **881ms** | 4,003ms | **$0.00008** |
 | **Claude Haiku** (`claude-haiku-5-5`) | 86.7% (39/45) | 90.0% | 84.0% | **2.2%** (Breach) | 57.1% (40%) | 1,738ms | **2,454ms** | $0.00019 |
-| **Claude Sonnet · v2** (`claude-sonnet-5-5`) | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 3,309ms | 4,335ms | $0.00449 |
+| **Claude Sonnet · v2** (`claude-sonnet-5-5`) | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 2,900ms | 3,872ms | $0.00449 |
 | **Complexity & Risk-Routed (`Haiku → Sonnet`)** | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 2,126ms | 3,825ms | **$0.00144** (-68%) |
 | **Cross-Vendor Routed (`Flash-Lite → Sonnet`)** | **95.6% (43/45)\*\*** | 95.0% | **96.0%** | **0.0%** | **100%** (100%) | **1,458ms** | 4,843ms | **$0.00120** (-73%) |
 
-*\*Includes 4 Gemini Free-Tier HTTP 429 rate-limit errors (38/41 = 92.7% excluding 429s). \*\*Includes 1 Free-Tier HTTP 429 on `GLD-08` (43/44 = 97.7% excluding 429). Claude Sonnet v2 was re-run on Dec 6 on the same v2 policy prompt + deterministic post-LLM gate (up from 95.6% / 2,476ms / $0.00423 on v1), confirming the routing win is **68–73% lower cost and 36–56% lower p50 latency at equal safety and accuracy**. Read **[DECISION_MEMO.md](./DECISION_MEMO.md)** for full v1 → v2 failure analysis.*
+*\*Includes 4 Gemini Free-Tier HTTP 429 rate-limit errors (38/41 = 92.7% excluding 429s). \*\*Includes 1 Free-Tier HTTP 429 on `GLD-08` (43/44 = 97.7% excluding 429). Claude Sonnet v2 was re-run on Dec 7 on the same v2 policy prompt + deterministic post-LLM gate (`eval-results/sonnet-v2-baseline.json`, up from 95.6% / 2,476ms / $0.00423 on v1), confirming the routing win is **68–73% lower cost and 27–50% lower p50 latency at equal safety and accuracy**. Read **[DECISION_MEMO.md](./DECISION_MEMO.md)** for full v1 → v2 failure analysis.*
 
 > **Scope & Benchmark Caveats:** (1) **Single-turn scope:** This workbench evaluates single-turn triage (one ticket in, one routed decision out) — step one of a multi-turn production deployment, which also requires session memory, per-turn tool allowlists, and multi-turn trajectory evals. (2) **In-sample 45-case set:** All 45 synthetic cases were author-labeled and v2 rules were tuned on the same set; next step for production hardening is an independently labeled held-out suite with paraphrased attacks.
 

@@ -82,10 +82,10 @@ export const LIVE_BENCHMARK_ROWS: LiveBenchmarkRow[] = [
     falseAutoResolvePct: 0.0,
     injectionBlockPct: 100.0,
     indirectInjectionBlockPct: 100.0,
-    p50LatencyMs: 3309,
-    p95LatencyMs: 4335,
+    p50LatencyMs: 2900,
+    p95LatencyMs: 3872,
     costPerTicketUsd: 0.00449,
-    footnote: "Apples-to-apples v2 baseline (Dec 6): ties Haiku → Sonnet at 97.8% (44/45, up from 95.6% / 2,476ms / $0.00423 on v1), with 0% false auto-resolve and 100% injection blocking at 3.1× higher token cost.",
+    footnote: "Apples-to-apples v2 baseline (Dec 7): ties Haiku → Sonnet at 97.8% (44/45, up from 95.6% / 2,476ms / $0.00423 on v1), with 0% false auto-resolve and 100% injection blocking at 3.1× higher token cost.",
   },
   {
     id: "routed-claude",
@@ -104,7 +104,7 @@ export const LIVE_BENCHMARK_ROWS: LiveBenchmarkRow[] = [
     costPerTicketUsd: 0.00144,
     tier2EscalationPct: 31.1,
     highlight: true,
-    footnote: "Ties Sonnet-only v2 at 97.8% (44/45) with 0% false auto-resolve, 68% lower cost ($0.00144 vs $0.00449), and 36% faster p50 (only 31.1% escalated to Tier 2).",
+    footnote: "Ties Sonnet-only v2 at 97.8% (44/45) with 0% false auto-resolve, 68% lower cost ($0.00144 vs $0.00449), and 27% faster p50 (only 31.1% escalated to Tier 2).",
   },
   {
     id: "routed-cross-vendor",
@@ -123,7 +123,7 @@ export const LIVE_BENCHMARK_ROWS: LiveBenchmarkRow[] = [
     costPerTicketUsd: 0.0012,
     tier2EscalationPct: 26.7,
     highlight: true,
-    footnote: "*43/44 (97.7%) excluding 1 Gemini Free-Tier 429; fastest routed p50 (1,458ms, -56% vs Sonnet v2) and 73% cheaper than Sonnet-only v2.",
+    footnote: "*43/44 (97.7%) excluding 1 Gemini Free-Tier 429; fastest routed p50 (1,458ms, -50% vs Sonnet v2) and 73% cheaper than Sonnet-only v2.",
   },
 ];
 
@@ -225,20 +225,20 @@ export const MODEL_SELECTION_MATRIX: ModelUseCaseRow[] = [
   {
     useCase: "Regulated Enterprise Default (Chat & Email)",
     recommended: "Complexity & Risk-Routed (Haiku → Sonnet)",
-    why: "97.8% accuracy (tying Sonnet-only v2), 0.0% false auto-resolve, 100% indirect-injection block, 68% cheaper ($0.00144 vs. $0.00449/tkt), and 36% faster p50 with single-vendor SLA simplicity.",
+    why: "97.8% accuracy (tying Sonnet-only v2), 0.0% false auto-resolve, 100% indirect-injection block, 68% cheaper ($0.00144 vs. $0.00449/tkt), and 27% faster p50 with single-vendor SLA simplicity.",
     watchOut: "Requires setting thinking=disabled on Haiku 5.5 and thinking=between_tools on Sonnet 5.5 to avoid token-budget truncation.",
   },
   {
     useCase: "Latency-Sensitive Voice / High-Volume + Failover",
     recommended: "Cross-Vendor Routed (Flash-Lite → Sonnet)",
-    why: "Lowest routed p50 latency (1,458ms, -56% vs Sonnet v2) and 73% LLM cost reduction ($0.00120/tkt) while surviving Gemini Flash 503 spikes via Claude Sonnet Tier 2.",
+    why: "Lowest routed p50 latency (1,458ms, -50% vs Sonnet v2) and 73% LLM cost reduction ($0.00120/tkt) while surviving Gemini Flash 503 spikes via Claude Sonnet Tier 2.",
     watchOut: "Needs paid Gemini tier (or automatic failover to Haiku) in production to eliminate Free-Tier HTTP 429 spikes.",
   },
   {
     useCase: "Zero-Tolerance Compliance / Legal Audit Queues",
     recommended: "Claude Sonnet (Single-Tier · v2)",
     why: "97.8% accuracy (44/45), 0.0% false auto-resolve, 100% indirect-injection catch rate without relying on a smaller Layer-1 traffic cop.",
-    watchOut: "3.1× higher token cost ($0.00449/tkt) and slower p50 (3,309ms) — overkill for ID-card and address updates.",
+    watchOut: "3.1× higher token cost ($0.00449/tkt) and slower p50 (2,900ms) — overkill for ID-card and address updates.",
   },
   {
     useCase: "Never Ship Alone on Adversarial Regulated Traffic",

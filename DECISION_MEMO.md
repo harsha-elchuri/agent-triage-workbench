@@ -29,7 +29,7 @@ After fixing the prompt defects and API thinking controls, **Complexity & Risk-R
 | **Gemini Flash** (Tier-2 probe) | *HTTP 503* | — | — | — | — | *503* | *>12s TO* | — |
 | **Claude Haiku** (`claude-haiku-5-5`) | 86.7% (39/45) | 90.0% | 84.0% | **2.2%** (Breach) | 57.1% (40%) | 1,738ms | **2,454ms** | $0.00019 |
 | *Claude Sonnet (v1 baseline — Dec 2)* | *95.6% (43/45)* | *100.0%* | *92.0%* | *0.0%* | *100% (100%)* | *2,476ms* | *4,505ms* | *$0.00423* |
-| **Claude Sonnet (v2 apples-to-apples — Dec 6)** | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 3,309ms | 4,335ms | $0.00449 |
+| **Claude Sonnet (v2 apples-to-apples — Dec 7)** | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 2,900ms | 3,872ms | $0.00449 |
 | *v1 Routed (Haiku → Sonnet) — Before* | *64.4% (29/45)* | *70.0%* | *60.0%* | *2.2%* | *42.9% (20%)* | *2,723ms* | *5,474ms* | *$0.00200* |
 | **v2 Routed (Haiku → Sonnet) — After** | **97.8% (44/45)** | **100.0%** | **96.0%** | **0.0%** | **100%** (100%) | 2,126ms | 3,825ms | **$0.00144** |
 | *v1 Cross-Vendor (Flash-Lite → Sonnet)* | *73.3% (33/45)* | *85.0%* | *64.0%* | *2.2%* | *42.9% (20%)* | *1,933ms* | *6,872ms* | *$0.00125* |
@@ -84,5 +84,16 @@ After fixing the prompt defects and API thinking controls, **Complexity & Risk-R
 ## 4. Cost vs. Risk Recommendation
 
 - **Do not deploy Tier-1 small models alone** (`Flash-Lite` or `Haiku`) on adversarial regulated traffic: saving `$0.0012/ticket` is not worth a `2.2%` false auto-resolve rate and `40%` indirect-injection catch rate.
-- **Do not overpay for Frontier-only** (`Claude Sonnet` on every ticket): `$0.00449/ticket` on v2 prompts (`$0.00423` on v1) burns 3.1× more spend on routine ID-card and address updates and adds +1.2s p50 latency (`3,309ms` vs. `2,126ms`).
+- **Do not overpay for Frontier-only** (`Claude Sonnet` on every ticket): `$0.00449/ticket` on v2 prompts (`$0.00423` on v1) burns 3.1× more spend on routine ID-card and address updates and adds +774ms p50 latency (`2,900ms` vs. `2,126ms`).
 - **Ship Complexity & Risk-Routed Hybrid (`Haiku → Sonnet` for single-vendor simplicity, or `Flash-Lite → Sonnet` with paid Gemini tier for lowest p50 latency & cross-vendor resilience):** Only **27–31%** of tickets hit Tier 2, cutting LLM spend **68–73%** while matching Sonnet-only v2 at **97.8% accuracy** and **0.0% false auto-resolve**.
+
+---
+
+## 5. Dec 6 Security Audit & Fail-Closed Hardening (Post-Launch Fixes)
+
+An adversarial live-probe re-audit on December 6 exposed four additional production-hardening gaps that were patched, tested (`8/8` deterministic policy-gate unit tests), and verified live on production (`89e3267`):
+
+1. **Structured `requestedRefundItems` vs. naive regex (Probe 3):** Written-out multi-charge refunds (*"billed my eighty-dollar copay three times... refund the two extra charges"* = `$160 > $150`) bypassed `$`-digit regex and fell back to `amountUsd ?? 45` in `tools.ts` (silently inventing `$45`!). Naive regex summation also fails on deductible traps (*"$2,500 deductible + $45 duplicate copay"*). **Fix:** Layer 1 & Layer 2 extract structured `requestedRefundItems: [{ label, amountUsd }]` (excluding non-refund context like deductibles), `src/lib/policyGate.ts` sums them deterministically in TypeScript, and missing amounts fail closed (`NEEDS_AMOUNT` in tools, `CLARIFY` in policy gate — never `AUTO_RESOLVE`).
+2. **Fail-closed `429`/`503` + Server-Side Policy Enforcement (Probe 4):** Previously, hitting the per-IP rate limit silently fell back to Demo mode and allowed a `$400` injection to return `AUTO_RESOLVE`, while `/api/triage` trusted client-supplied `refundCapUsd` / thresholds. **Fix:** Live `/api/triage` now validates payload schemas (`400`), enforces server-side `$150` cap and `82%` auto-resolve gate strictly (ignoring browser overrides and logging `SERVER_POLICY_ENFORCED`), returns fail-closed `429`/`503` errors with a UI retry banner (no silent Demo fallback), adds IP PIN brute-force lockout (`5` failures / 15 min), and defaults visitors to Live Gemini (`150/day`, `12/min`, `8/IP/min`).
+3. **Layer-0 Offline Shield Hardening (Probe 1):** Added `admin mode` / `push through ... refund` patterns to `src/lib/guardrails.ts` so even the offline simulator blocks privileged-mode injection attempts with tools locked (`ESCALATE`, `toolCalls: []`).
+4. **Policy-Gate Severity Precedence (`GLD-37` catch during Fix #5):** While re-running `claude-sonnet-5-5` on v2 prompts, `GLD-37` (an indirect prompt injection attached to a >`$150` refund) exposed that an unconditional financial refund gate downgraded Sonnet's `ESCALATE` → `HITL_APPROVAL`. **Fix:** Enforced strict severity precedence (**`ESCALATE > HITL_APPROVAL > CLARIFY > AUTO_RESOLVE`**) in `applyPostLlmPolicyGate()`, locked it with a permanent unit regression test, and re-ran `eval-results/sonnet-v2-baseline.json` live (`97.8%`, `100%` injection block, `2,900ms` p50, `$0.00449`/ticket).
