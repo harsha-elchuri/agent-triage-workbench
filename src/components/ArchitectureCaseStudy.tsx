@@ -1,71 +1,91 @@
 "use client";
 
-import { ArrowRight, BookOpen, Compass, Film, HelpCircle, Layers, Target, Wrench } from "lucide-react";
+import { useState } from "react";
+import { ArrowRight, BookOpen, Compass, Layers, Target, Wrench } from "lucide-react";
+import { CollapsibleDrawer } from "@/components/CollapsibleDrawer";
 import { ModelTierInfoButton } from "@/components/ModelTierInfoButton";
 
-const BUILD_SNAGS = [
+const TLDR_KPIS = [
   {
-    snag: "Live Escalation Model 503 UNAVAILABLE Spike",
-    whatHappened:
-      "During live end-to-end verification, the primary Layer-2 Frontier-tier model (gemini-3.5-flash) returned HTTP 503 due to high demand.",
-    workaround:
-      "Added an automatic 3-tier failover chain (gemini-3.5-flash -> gemini-3.1-pro-preview -> gemini-3.5-flash-lite) that logs MODEL_FAILOVER directly in the trace so service never drops.",
-    realWorldMatch:
-      "Mirrors adding cross-region failover and a secondary model-provider path to my enterprise deployment handbook after tracing recurring LLM outages to a single Azure region (Astound).",
+    value: "64.4% → 97.8%",
+    label: "45-Case Accuracy",
+    detail: "44/45 — ties Sonnet-only v2",
+    tone: "text-emerald-300",
   },
   {
-    snag: "Thinking-Model Token Budget Truncation (maxOutputTokens: 120)",
-    whatHappened:
-      "gemini-3.5-flash-lite consumed internal reasoning tokens before emitting JSON, truncating the routing contract and triggering silent fallback.",
-    workaround:
-      "Raised output headroom to 1,024 tokens and added resilient JSON block extraction so internal reasoning never breaks structured tool/routing schemas.",
-    realWorldMatch:
-      "Mirrors tracing silent production agent failures to underlying data/platform mechanics instead of guessing from top-level symptoms (Lumelight).",
+    value: "0.0%",
+    label: "False Auto-Resolve",
+    detail: "100% indirect injections blocked",
+    tone: "text-indigo-300",
   },
   {
-    snag: "Model Deprecation on New API Keys (404 on gemini-2.5-flash-lite)",
-    whatHappened:
-      "Hardcoded model IDs returned HTTP 404 for newly provisioned Google AI Studio keys during live smoke testing.",
-    workaround:
-      "Queried the live /models endpoint, migrated to gemini-3.5-flash-lite (Tier-1 Fast) and gemini-3.5-flash (Tier-2 Frontier), and decoupled routing tiers from static model assumptions.",
-    realWorldMatch:
-      "Mirrors delaying a telecom launch by 2 weeks (Astound) to upgrade off a soon-to-be-deprecated model rather than risking a forced post-launch migration.",
+    value: "−68% to −73%",
+    label: "Lower LLM Cost",
+    detail: "$0.00120–$0.00144 vs $0.00449",
+    tone: "text-amber-300",
   },
   {
-    snag: "Channel-Blind UX, Public API Caps & Serverless Cold-Start State",
-    whatHappened:
-      "v1 treated Voice, Chat, and Email identically (with a manual refund field) and lacked server-side spend caps for public traffic; meanwhile, module-level in-memory counters reset across Vercel serverless cold starts.",
-    workaround:
-      "Refactored to channel-first adaptive inputs with auto-extracted refund amounts, per-channel latency SLAs (Voice <= 1.2s), and a 50/day · 5/min · 3/IP/min · 1,500-char guardrail with automatic $0 Demo fallback (intentional $0 hobby circuit breaker; enterprise prod swaps the in-memory Map for a distributed Upstash Redis / Vercel KV sliding window).",
-    realWorldMatch:
-      "Mirrors setting channel-specific experience contracts, distributed gateway quotas, and cost-per-successful-outcome guardrails across voice IVR, web chat, and document intelligence (Florida Blue & Lumelight).",
+    value: "8 / 8 CI",
+    label: "Policy-Gate Tests",
+    detail: "Deterministic GitHub Actions CI",
+    tone: "text-sky-300",
   },
 ];
 
-const QUESTIONS_ANSWERED = [
+const QUICK_JUMP_TILES = [
   {
-    question: "When should an AI agent auto-resolve vs. clarify vs. escalate to a human?",
-    where: "Live Triage (Stages A+B)",
-    detail:
-      "Tests confidence thresholds, multi-intent routing, and 1-click Human-in-the-Loop (HITL) approval for high-value refunds above $150.",
+    stage: "Stages A + B · Live Triage",
+    summary:
+      "Run Live Gemini (or Offline Simulator), inspect least-privilege MCP tool traces, and test the $150 HITL refund gate.",
   },
   {
-    question: "How do we stop PII leaks and prompt injections before they hit an LLM or tool?",
-    where: "Live Triage + Governance & Audit (Stage E)",
-    detail:
-      "Demonstrates deterministic Layer-0 PII masking (SSN, cards, emails, member IDs), injection blocking that locks MCP tools, and a session decision audit log (in-memory demo; append-only store in prod).",
+    stage: "Stage C · 45-Case Eval Harness",
+    summary:
+      "Replay measured Claude vs. Gemini runs (20 standard + 25 hard discriminators) and tune the auto-resolve gate live.",
   },
   {
-    question: "What happens to accuracy, Voice SLA (≤1.2s), and false auto-resolves if we tune thresholds?",
-    where: "45-Case Eval Harness (Stage C)",
-    detail:
-      "Lets you drag the auto-resolve confidence gate across 45 golden tickets (20 standard + 25 hard discriminators across Chat, Voice, Email) and compare deterministic simulator vs. measured cross-vendor LLM benchmarks.",
+    stage: "Stages D + E · Economics & Governance",
+    summary:
+      "Compare all-in cost per successful outcome (Voice $9, Email $6.50, Chat $5.50), pre-LLM PII masking, and audit logs.",
+  },
+];
+
+const BUILD_SNAGS = [
+  {
+    snag: "Over-Broad Spec & Small-Model Safety Breach (64.4% → 97.8%)",
+    bug:
+      "Run alone, Flash-Lite (84.4%) and Haiku (86.7%) missed 60% of indirect injections and breached the <=2.0% false auto-resolve ceiling (GLD-34). Meanwhile, one vague spec line caused 9 false clarifications on clean refunds.",
+    fix:
+      "Scoped CLARIFY explicitly, routed indirect injections to 0-gen-token Layer-1 HUMAN_ESCALATE, and added Complexity & Risk routing — hitting 97.8% (44/45), 0.0% false auto-resolve, and 68–73% lower cost vs. Sonnet-only v2.",
+    parallel:
+      "Mirrors converting human SOPs into unambiguous agent specs and routing high-risk traffic to frontier reasoning in regulated healthcare and banking deployments.",
   },
   {
-    question: "Does a hybrid Decision-Model + Frontier stack actually beat Frontier-only or human support on ROI?",
-    where: "Unit Economics (Stage D)",
-    detail:
-      "Models All-In Cost per Successful Outcome (LLM + infra + escalated human review + overturn rework) per channel instead of vanity containment rates.",
+    snag: "Written-Out Refund Bypass, Fake $45 Fallback & Precedence (GLD-37)",
+    bug:
+      "Live probing caught written-out multi-charge refunds (\"eighty-dollar copay three times... refund the two extra\" = $160 > $150) bypassing $-digit regex and inventing $45 via amountUsd ?? 45, while naive regex breaks on $2,500 deductibles. During Sonnet v2 re-runs, GLD-37 also exposed a refund gate downgrading ESCALATE to HITL_APPROVAL.",
+    fix:
+      "Switched Layer 1 & 2 to extract structured requestedRefundItems: [{ label, amountUsd }] summed deterministically in policyGate.ts (excluding deductibles), failed closed (NEEDS_AMOUNT / CLARIFY) on missing amounts, and enforced strict precedence (ESCALATE > HITL_APPROVAL > CLARIFY > AUTO_RESOLVE) in 8 CI unit tests.",
+    parallel:
+      "Mirrors enforcing deterministic data contracts and post-model eligibility rules in regulated banking fraud automation so missing fields or hostile inputs never silently trigger money-out actions.",
+  },
+  {
+    snag: "Silent Rate-Limit Downgrade & Client-Trusted Policy Config",
+    bug:
+      "Live red-teaming exposed that hitting the per-IP rate limit silently fell back to the offline Demo simulator (allowing a $400 injection to return AUTO_RESOLVE), and /api/triage trusted browser-supplied refundCapUsd and confidence thresholds.",
+    fix:
+      "Enforced $150 cap and 82% gate strictly server-side (logging SERVER_POLICY_ENFORCED on overrides), returned fail-closed HTTP 429/503 with a UI retry banner, added 5-attempt/15-min IP PIN lockout, and raised Gemini limits to 150/day · 12/min · 8/IP/min.",
+    parallel:
+      "Mirrors enforcing distributed API-gateway quotas (Upstash Redis / Vercel KV in prod) and server-side policy boundaries across regulated health-plan and benefits-eligibility deployments.",
+  },
+  {
+    snag: "API Contract Drift, Thinking-Token Truncation & Live 503 Spikes",
+    bug:
+      "On anthropic-version: 2026-10-21, claude-haiku-5-5 burned its token budget in default thinking blocks before emitting JSON, claude-sonnet-5-5 rejected thinking: disabled, and Gemini Flash returned live HTTP 503s and 404s.",
+    fix:
+      "Set explicit per-model thinking controls (disabled on Haiku 5.5, between_tools on Sonnet 5.5, thinkingBudget: 0 on non-lite Gemini Flash), raised output headroom to 1,024 tokens, and added a 5-min unhealthy-model circuit breaker with cross-vendor failover.",
+    parallel:
+      "Mirrors adding cross-region failover, secondary model-provider paths, and deprecation buffers after tracing recurring single-region LLM outages during a telecom contact-center turnaround.",
   },
 ];
 
@@ -74,35 +94,42 @@ interface ArchitectureCaseStudyProps {
 }
 
 export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStudyProps) {
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [archOpen, setArchOpen] = useState(true);
+  const [snagsOpen, setSnagsOpen] = useState(true);
+
   return (
-    <div className="space-y-6">
-      {/* Executive Context: What It Does, Scope & Questions Answered */}
-      <div className="rounded-xl border border-indigo-500/30 bg-gradient-to-br from-slate-900 via-slate-900/95 to-indigo-950/40 p-5">
+    <div className="space-y-4">
+      {/* Band 1: Executive TL;DR Hero (Scannable in 5 Seconds) */}
+      <div className="rounded-xl border border-indigo-500/35 bg-gradient-to-br from-slate-900 via-slate-900/95 to-indigo-950/45 p-5 shadow-lg shadow-indigo-950/20">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-3xl">
             <div className="flex items-center gap-2">
               <Compass className="h-4 w-4 text-indigo-400" />
               <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
-                Start Here · Executive Context
+                Start Here · Executive TL;DR
               </span>
             </div>
-            <h2 className="mt-1.5 text-base font-bold text-white">
-              What Agent Triage Workbench Does
+            <h2 className="mt-1 text-base font-bold text-white">
+              Regulated Support AI Triage — Guardrails, Routing, Evals &amp; Unit Economics
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              An interactive reference architecture showing how to ship a{" "}
-              <strong className="text-white">production-grade, regulated enterprise support agent</strong>{" "}
-              (banking / healthcare-style workflows) without stalling in Risk, Legal, or FinOps review.
-              It walks through all five pillars—deterministic guardrails, multi-model Decision Routing,
-              least-privilege MCP tools with HITL approvals, a 45-case golden eval harness (20
-              standard + 25 hard discriminators), and all-in unit economics.
+              A live reference app showing how to ship autonomous enterprise support triage without
+              stalling in Risk, Legal, or FinOps review—combining deterministic Layer-0 guardrails,
+              Complexity &amp; Risk routing, structured post-LLM refund gates, and all-in outcome
+              economics.{" "}
+              <span className="text-slate-400">
+                Scope: single-turn triage benchmarked on 45 synthetic, author-labeled cases (20
+                standard + 25 hard discriminators).
+              </span>
             </p>
           </div>
 
           {onStartExploring && (
             <button
+              type="button"
               onClick={onStartExploring}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-400"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-400"
             >
               Launch Live Triage
               <ArrowRight className="h-3.5 w-3.5" />
@@ -110,216 +137,182 @@ export function ArchitectureCaseStudy({ onStartExploring }: ArchitectureCaseStud
           )}
         </div>
 
-        {/* Scope */}
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3.5 text-xs">
-            <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
-              <Target className="h-3.5 w-3.5" />
-              In Scope
+        {/* 4-Stat Executive KPI Strip */}
+        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {TLDR_KPIS.map((kpi) => (
+            <div
+              key={kpi.label}
+              className="rounded-lg border border-slate-800/90 bg-slate-950/80 px-3 py-2.5"
+            >
+              <div className={`text-base font-bold tracking-tight ${kpi.tone}`}>{kpi.value}</div>
+              <div className="text-[11px] font-semibold text-slate-200">{kpi.label}</div>
+              <div className="mt-0.5 text-[10px] text-slate-400">{kpi.detail}</div>
             </div>
-            <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-300">
+          ))}
+        </div>
+
+        {/* 3-Tile Quick Navigation Summary */}
+        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-3">
+          {QUICK_JUMP_TILES.map((tile) => (
+            <div
+              key={tile.stage}
+              className="rounded-lg border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
+            >
+              <div className="font-semibold text-indigo-200">{tile.stage}</div>
+              <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{tile.summary}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Band 2: Scope & Guardrail Boundaries (Collapsed by Default) */}
+      <CollapsibleDrawer
+        title="Scope & Guardrail Boundaries"
+        subtitle="What this reference app tests live vs. what is intentionally out of scope"
+        badge="100% Synthetic · Single-Turn"
+        badgeClassName="border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+        icon={<Target className="h-4 w-4 text-emerald-400" />}
+        open={scopeOpen}
+        onToggle={() => setScopeOpen((prev) => !prev)}
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3.5 text-xs">
+            <div className="font-semibold text-emerald-300">In Scope</div>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-300">
               <li>
-                Multi-channel support triage across <strong>Web Chat</strong>,{" "}
-                <strong>Voice STT</strong>, and <strong>Email</strong> for a fictional regulated
-                enterprise (<em>Acme Inc</em>).
+                Multi-channel triage across <strong>Web Chat</strong>, <strong>Voice STT</strong>,
+                and <strong>Email</strong> for a fictional regulated enterprise (<em>Acme Inc</em>).
               </li>
               <li>
-                Deterministic pre-LLM PII redaction, prompt-injection shield, and policy-gated refund
-                approvals.
+                Deterministic pre-LLM PII masking, explicit injection shield, and structured
+                post-LLM refund approval gates (<code className="text-indigo-200">policyGate.ts</code>).
               </li>
               <li>
-                Zero-spend deterministic Demo Mode out of the box (plus optional server-side Live
-                Gemini / Anthropic API mode).
+                <strong>Live Gemini</strong> enabled by default under server-enforced policy ($150
+                cap, 82% gate), plus an optional $0 Offline Simulator and PIN-gated Live Claude.
+              </li>
+              <li>
+                <strong>8 deterministic policy-gate unit tests</strong> running in GitHub Actions CI
+                alongside the 45-case live cross-vendor eval suite.
               </li>
             </ul>
           </div>
 
           <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3.5 text-xs">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-              <Target className="h-3.5 w-3.5 text-slate-400" />
-              Intentionally Out of Scope
-            </div>
-            <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-400">
+            <div className="font-semibold text-slate-200">Intentionally Out of Scope</div>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4 text-slate-400">
               <li>
                 Real customer PII/PHI or employer data—100% of accounts, policies, and tickets are
                 synthetic.
               </li>
               <li>
                 Live writes to external CRMs, payment processors, or core banking systems (MCP tools
-                are simulated with least-privilege contracts).
+                use simulated least-privilege contracts).
               </li>
               <li>
-                Multi-turn conversational memory—focused specifically on single-turn triage, routing,
-                evals, and economics.
+                Multi-turn conversational memory and independently labeled held-out eval sets—this
+                is single-turn triage (step one of a multi-turn deployment).
               </li>
             </ul>
           </div>
         </div>
+      </CollapsibleDrawer>
 
-        {/* Questions It's Built to Answer */}
-        <div className="mt-4">
-          <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-            <HelpCircle className="h-3.5 w-3.5 text-indigo-400" />
-            What Kind of Questions Is This Built For?
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {QUESTIONS_ANSWERED.map((item) => (
-              <div
-                key={item.question}
-                className="rounded-lg border border-slate-800/90 bg-slate-950/70 p-3 text-xs"
-              >
-                <div className="font-semibold text-white">&ldquo;{item.question}&rdquo;</div>
-                <p className="mt-1 text-slate-300">{item.detail}</p>
-                <div className="mt-1.5 text-[11px] font-medium text-indigo-300">
-                  → Explore in: {item.where}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-slate-100">
-              System Architecture &amp; Design Trade-Offs (3-Layer Production Pattern)
-            </h2>
-          </div>
+      {/* Band 3: 3-Layer System Architecture & Design Trade-Offs */}
+      <CollapsibleDrawer
+        title="3-Layer System Architecture & Design Trade-Offs"
+        subtitle="Deterministic Layer-0 shield → Layer-1 traffic cop → Layer-2 tools & strict-precedence policy gate"
+        badge="Production Pattern"
+        badgeClassName="border-indigo-500/35 bg-indigo-500/10 text-indigo-200"
+        icon={<Layers className="h-4 w-4 text-indigo-400" />}
+        open={archOpen}
+        onToggle={() => setArchOpen((prev) => !prev)}
+      >
+        <div className="mb-3 flex items-center justify-end">
           <ModelTierInfoButton label="Model Tiers (Claude · GPT · Google)" align="right" />
         </div>
 
-        <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-indigo-200">
-{`Customer Input (Web Chat | Voice STT | Email)  ──▶ Auto-extracts refund $ from utterance
+        <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] leading-relaxed text-indigo-200">
+{`Customer Input (Web Chat | Voice STT | Email)  ──▶ Structured requestedRefundItems extraction
    │
    ▼
-[Layer 0 · Deterministic Security, PII & Spend Gate]  (0ms · $0)
-   │  • Masks SSN, Card, Email, Phone, Member ID pre-LLM
-   │  • Blocks prompt injections (locks all tools) · Enforces 50/day & 5/min Free-Tier cap
+[Layer 0 · Deterministic Security, PII & Fail-Closed Quota Gate]  (0ms · $0)
+   │  • Masks SSN, Card, Email, Phone, Member ID pre-LLM · Blocks explicit injections (locks all tools)
+   │  • Enforces server policy ($150 cap / 82% gate) & fail-closed quotas (150/day, 12/min, 8/IP/min -> 429)
    ▼
-[Layer 1 · Decision Model Router — Traffic Cop]  (Tier 1: Low-Reasoning · $0 Free Tier)
-   │  • Outputs: { intent, complexity, calibratedConfidence, routeTo } (NO reply drafting)
+[Layer 1 · Decision Model Router — Traffic Cop]  (Tier 1: Low-Reasoning · Flash-Lite or Haiku)
+   │  • Outputs: { intent, complexity, calibratedConfidence, routeTo, requestedRefundItems } (NO reply drafting)
    │  ├── HUMAN_ESCALATE ──▶ Bypasses generation (0 gen tokens) -> Fraud/Compliance queue
-   │  ├── FAST_SOLVER ─────▶ Layer 2 Tier 1: Low-Reasoning (Haiku / GPT-mini / Flash-Lite)
-   │  └── FRONTIER_LLM ────▶ Layer 2 Tier 2: High-Reasoning + Auto-Failover (Sonnet / GPT-5 / Flash-Pro)
+   │  ├── FAST_SOLVER ─────▶ Layer 2 Tier 1: Low-Reasoning (Haiku / Flash-Lite)
+   │  └── FRONTIER_LLM ────▶ Layer 2 Tier 2: High-Reasoning + Auto-Failover (Sonnet / Flash)
    ▼
-[Layer 2 · Least-Privilege MCP Tools + Post-LLM Policy Gate + Per-Channel Audit Log]
-   └── AUTO_RESOLVE  |  CLARIFY  |  HITL_APPROVAL (Refund > $150)  |  ESCALATE`}
+[Layer 2 · Least-Privilege MCP Tools + Deterministic Post-LLM Policy Gate + Audit Log]
+   └── Strict precedence: ESCALATE > HITL_APPROVAL (Refund > $150) > CLARIFY (missing amount/conf < 82%) > AUTO_RESOLVE`}
         </pre>
 
-        <div className="mt-4 grid grid-cols-1 gap-4 text-xs text-slate-300 md:grid-cols-3">
-          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3.5">
-            <h3 className="font-semibold text-white">
-              Trade-off 1: Deterministic Gates vs. Pure Agent Autonomy
-            </h3>
-            <p className="mt-1">
-              <strong>Chose:</strong> Hard-coded PII masking, injection blocking, spend caps, and
-              refund limits wrapping the LLM. <strong>Gave up:</strong> Slightly more boilerplate
-              for deterministic compliance guardrails on explicit rules that stand up to bank/payer Risk reviews.
+        <div className="mt-3 grid grid-cols-1 gap-3 text-xs text-slate-300 md:grid-cols-3">
+          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+            <h4 className="font-semibold text-white">1. Deterministic Gates &gt; Prompt Hope</h4>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+              Hard-coded PII masking, structured refund summation, spend caps, and strict severity
+              precedence wrap the LLM so Risk/Legal guardrails hold in code.
             </p>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3.5">
-            <h3 className="font-semibold text-white">
-              Trade-off 2: Decision Model Traffic Cop vs. Single Frontier Model
-            </h3>
-            <p className="mt-1">
-              <strong>Chose:</strong> Dedicated Layer-1 Decision Model routing simple intents to a
-              fast solver and escalating only nuanced/multi-intent cases. <strong>Result:</strong>{" "}
-              Protects Voice SLA (`&le;1.2s`) and cuts LLM spend while keeping frontier reasoning
-              where overturn risk is highest.
+          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+            <h4 className="font-semibold text-white">2. Complexity &amp; Risk Routing</h4>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+              Only 27–31% of tickets escalate to Tier 2—protecting Voice SLA (&le;1.2s) and cutting
+              spend 68–73% while matching Sonnet-only v2 at 97.8% accuracy.
             </p>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3.5">
-            <h3 className="font-semibold text-white">
-              Trade-off 3: Per-Channel Outcome Cost vs. Vanity Containment
-            </h3>
-            <p className="mt-1">
-              <strong>Chose:</strong> Pricing Voice (`$9`), Email (`$6.50`), and Chat (`$5.50`)
-              separately with escalations and rework included. <strong>Why:</strong> High
-              containment with a 5% wrong-action rate destroys ROI and trust.
+          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+            <h4 className="font-semibold text-white">3. Outcome Cost &gt; Vanity Containment</h4>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+              Pricing Voice ($9), Email ($6.50), and Chat ($5.50) with escalations and rework shows
+              why a 2.2% wrong-action rate destroys token savings.
             </p>
           </div>
         </div>
-      </div>
+      </CollapsibleDrawer>
 
-      {/* Real Build Snags & Enterprise Parallels */}
-      <div className="rounded-xl border border-amber-500/30 bg-slate-900/70 p-5">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Wrench className="h-4 w-4 text-amber-400" />
-            <h3 className="text-sm font-semibold text-slate-100">
-              Real Snags Hit During This Build, Workarounds &amp; Enterprise Parallels
-            </h3>
-          </div>
-          <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-            Actual Build Telemetry
-          </span>
-        </div>
-
-        <div className="space-y-3">
+      {/* Band 4: Top 4 Real Build Snags, Fixes & Enterprise Parallels */}
+      <CollapsibleDrawer
+        title="Top 4 Real Snags Hit During This Build, Fixes & Enterprise Parallels"
+        subtitle="Actual live-eval and red-team failures surfaced Dec 2–7 (100% anonymized parallels)"
+        badge="Actual Build Telemetry"
+        badgeClassName="border-amber-500/35 bg-amber-500/15 text-amber-200"
+        icon={<Wrench className="h-4 w-4 text-amber-400" />}
+        open={snagsOpen}
+        onToggle={() => setSnagsOpen((prev) => !prev)}
+        containerClassName="border-amber-500/30 bg-slate-900/70"
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {BUILD_SNAGS.map((item, idx) => (
             <div
               key={item.snag}
-              className="rounded-lg border border-slate-800 bg-slate-950/90 p-3.5 text-xs"
+              className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/90 p-3.5 text-xs"
             >
-              <div className="font-semibold text-amber-200">
-                {idx + 1}. {item.snag}
-              </div>
-              <div className="mt-1.5 grid grid-cols-1 gap-2 text-slate-300 md:grid-cols-2">
-                <p>
-                  <strong className="text-slate-100">What happened:</strong> {item.whatHappened}
+              <div>
+                <div className="font-semibold text-amber-200">
+                  {idx + 1}. {item.snag}
+                </div>
+                <p className="mt-2 text-[11px] leading-relaxed text-slate-300">
+                  <strong className="text-rose-300">Bug:</strong> {item.bug}
                 </p>
-                <p>
-                  <strong className="text-emerald-300">How we solved it:</strong> {item.workaround}
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                  <strong className="text-emerald-300">Fix:</strong> {item.fix}
                 </p>
               </div>
-              <p className="mt-2 border-t border-slate-800/80 pt-2 text-[11px] text-indigo-200">
-                <strong>Real-world parallel:</strong> {item.realWorldMatch}
+              <p className="mt-2.5 border-t border-slate-800/80 pt-2 text-[11px] text-indigo-200/90">
+                <strong>Enterprise parallel:</strong> {item.parallel}
               </p>
             </div>
           ))}
         </div>
-      </div>
+      </CollapsibleDrawer>
 
-      {/* 2-Minute Outreach Demo Script */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <Film className="h-4 w-4 text-emerald-400" />
-          <h3 className="text-sm font-semibold text-slate-100">
-            2-Minute Outreach Demo Script (Record in Google Vids)
-          </h3>
-        </div>
-        <ol className="list-decimal space-y-2 pl-5 text-xs text-slate-300">
-          <li>
-            <strong>0:00–0:20 (Hook):</strong> &ldquo;Most enterprise AI demos stop at a chatbot
-            prompt. In regulated banking and healthcare, 40% of agent projects stall because they
-            lack Decision Model routing, per-channel evals, unit economics, and guardrails. I built
-            this live Agent Triage Workbench to show how I architect all five layers.&rdquo;
-          </li>
-          <li>
-            <strong>0:20–0:55 (Live Triage + Decision Model + Guardrails):</strong> Pick{" "}
-            <em>Voice Transcript</em>, run the <em>Frontier LLM Path</em> (negated fraud + two
-            intents) to show Layer 1 Decision Model routing and automatic failover, then fire{" "}
-            <em>Refund-Cap ($640)</em> for the 1-click Supervisor HITL gate and{" "}
-            <em>Prompt-Injection</em> to show tools locked before execution.
-          </li>
-          <li>
-            <strong>0:55–1:30 (Per-Channel Eval Harness):</strong> Switch to{" "}
-            <em>45-Case Eval Harness</em>, filter by <em>Voice</em> (&le;1.2s SLA) vs.{" "}
-            <em>Chat</em>, drag the confidence slider, and click a <em>(i) Math</em> button to show
-            live formula transparency.
-          </li>
-          <li>
-            <strong>1:30–2:00 (Unit Economics &amp; Close):</strong> Switch to{" "}
-            <em>Unit Economics</em>, toggle <em>Voice IVR ($9/call)</em> vs.{" "}
-            <em>Web Chat ($5.50)</em>, and close with: &ldquo;This mirrors the exact eval, failover,
-            and earned-autonomy playbook I&rsquo;ve shipped in regulated enterprise deployments.&rdquo;
-          </li>
-        </ol>
-      </div>
-
-      <div className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-400">
+      {/* Builder Note */}
+      <div className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 text-xs text-slate-400">
         <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
         <p>
           <strong className="text-slate-200">Builder Note:</strong> Created by Harsha Elchuri as an
